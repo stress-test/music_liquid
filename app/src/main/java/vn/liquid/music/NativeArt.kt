@@ -50,13 +50,13 @@ fun SourceCredit(song:Track) {
 }
 
 @Composable
-fun SoundCloudGate(engine:Engine, content:@Composable ()->Unit) {
+fun SoundCloudGate(engine:Engine, dockInset:Dp = 0.dp, content:@Composable ()->Unit) {
     val token by CloudSession.token.collectAsState()
     var input by remember { mutableStateOf("") }
     var tried by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     if (token==null) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical=10.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top=10.dp, bottom=dockInset + 10.dp)) {
             Text("SoundCloud",style=MaterialTheme.typography.titleLarge,color=Color.White)
             Text(if (tried) "Phiên không hợp lệ hoặc đã hết hạn. Hãy dùng mã truy cập mới."
                 else "Bản thử cần mã truy cập OAuth do SoundCloud cấp cho ứng dụng. Mã chỉ được giữ trong bộ nhớ đến khi đóng tiến trình.",

@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
 
 @Composable
-fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:MusicUi, onExpand:()->Unit) {
+fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:MusicUi, onExpand:()->Unit, dockInset:Dp = 0.dp) {
     val term = query.trim()
     val focus = LocalFocusManager.current
     val list = rememberLazyListState()
@@ -53,7 +53,7 @@ fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:Mus
             color=muted,fontSize=12.sp,modifier=Modifier.padding(top=3.dp,bottom=10.dp))
         val songs = results
         if(songs.isNullOrEmpty()) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical=16.dp),
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top=16.dp, bottom=dockInset + 16.dp),
                 horizontalAlignment=Alignment.CenterHorizontally, verticalArrangement=Arrangement.Center) {
                 when {
                     failed -> {
@@ -85,7 +85,7 @@ fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:Mus
                 }
             }
         } else key(term,attempt) {
-            LazyColumn(Modifier.fillMaxSize(),state=list,contentPadding=PaddingValues(bottom=12.dp)) {
+            LazyColumn(Modifier.fillMaxSize(),state=list,contentPadding=PaddingValues(bottom=dockInset + 12.dp)) {
                 itemsIndexed(songs) { index,song ->
                     val top = index==0
                     val active = song.id==ui.current?.id

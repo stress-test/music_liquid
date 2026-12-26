@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import kotlinx.coroutines.launch
 
 import androidx.compose.animation.Crossfade
@@ -283,9 +284,33 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
                     else Box(Modifier.fillMaxWidth().height(3.dp).background(pearl.copy(alpha = .2f), CircleShape))
                 }
             } else Slider(
+                track = { state ->
+                    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                    val thickness by animateDpAsState(if (preview != null) 8.dp else 5.dp,
+                        tween(145), label = "track thickness")
+                    Canvas(Modifier.fillMaxWidth().height(12.dp)) {
+                        val y = center.y
+                        val x0 = if (rtl) size.width else 0f
+                        val x1 = size.width - x0
+                        val width = thickness.toPx()
+                        val played = state.value.coerceIn(0f, 1f)
+                        drawLine(pearl.copy(.24f), Offset(x0, y), Offset(x1, y), width, StrokeCap.Round)
+                        if (played > 0f) {
+                            drawLine(Brush.horizontalGradient(if (rtl) listOf(sea, pearl) else listOf(pearl, sea)),
+                                Offset(x0, y), Offset(x0 + (x1 - x0) * played, y), width, StrokeCap.Round)
+                        }
+                    }
+                },
                 thumb = {
-                    Box(Modifier.size(22.dp).shadow(5.dp, CircleShape).background(pearl, CircleShape)
-                        .border(2.dp, sea, CircleShape))
+                    val lift by animateFloatAsState(if (preview != null) 1f else 0f,
+                        tween(145), label = "seek lens")
+                    Box(Modifier.size(22.dp).graphicsLayer {
+                        scaleX = 1f + .55f * lift
+                        scaleY = 1f + .24f * lift
+                        translationY = -2.dp.toPx() * lift
+                    }.shadow(5.dp, CircleShape)
+                        .background(Brush.linearGradient(listOf(Color.White, pearl, sea)), CircleShape)
+                        .border(1.dp, Color.White.copy(.85f), CircleShape))
                 },
                 value = preview ?: (visual.value / duration.coerceAtLeast(1L)).coerceIn(0f, 1f),
                 onValueChange = { preview = it },
@@ -300,9 +325,7 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
                     contentDescription = "Tua bài hát"
                     stateDescription = if (canSeek) "$elapsedText trên $totalText" else "Chưa có thời lượng"
-                },
-                colors = SliderDefaults.colors(thumbColor = pearl, activeTrackColor = pearl,
-                    inactiveTrackColor = pearl.copy(alpha = .2f))
+                }
             )
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween) {

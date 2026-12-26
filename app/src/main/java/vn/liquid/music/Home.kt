@@ -61,11 +61,12 @@ private val faded = Color.White.copy(alpha = .74f)
     }
 }
 
-@Composable private fun Caption(song: Track, modifier: Modifier) {
+@Composable private fun Caption(song: Track, modifier: Modifier, floating: Boolean = false) {
+    val shadow = if (floating) Shadow(Color.Black.copy(.97f), blurRadius = 7f) else null
     Column(modifier) {
-        Text(song.title.ifBlank { "Không rõ tên bài" }, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(song.artist.ifBlank { "Chưa rõ nghệ sĩ" }, color = faded, fontSize = 13.sp,
+        Text(song.title.ifBlank { "Không rõ tên bài" }, style = TextStyle(shadow = shadow), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = if (floating) 1 else 2, overflow = TextOverflow.Ellipsis)
+        Text(song.artist.ifBlank { "Chưa rõ nghệ sĩ" }, style = TextStyle(shadow = shadow), color = if (floating) Color.White.copy(.94f) else faded, fontSize = 13.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -111,17 +112,17 @@ private fun ListeningCard(song: Track?, playing: Boolean, action: () -> Unit) {
 }
 
 @Composable
-private fun LibraryTabs(tab: Int, titles: List<String>, select: (Int) -> Unit) {
+private fun LibraryTabs(scene: DockScene, tab: Int, titles: List<String>, select: (Int) -> Unit) {
     val icons = listOf(Icons.Rounded.Home, Icons.Rounded.Search, Icons.Rounded.LibraryMusic)
-    Glass(Modifier.fillMaxWidth().padding(bottom = 9.dp), 32.dp) {
-        BoxWithConstraints(Modifier.fillMaxWidth().background(Color(0xBD101527)).padding(5.dp)) {
+    DockGlass(scene, Modifier.fillMaxWidth().padding(bottom = 9.dp), 32.dp) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(5.dp)) {
             val width = maxWidth / titles.size
             val position by animateDpAsState(width * tab, label = "Library tab")
             val capsule = RoundedCornerShape(27.dp)
             Box(Modifier.matchParentSize()) {
                 Box(Modifier.offset { IntOffset(position.roundToPx(), 0) }
                     .width(width).fillMaxHeight().clip(capsule)
-                    .background(Brush.verticalGradient(listOf(mint.copy(.32f), mint.copy(.09f))))
+                    .background(Brush.verticalGradient(listOf(mint.copy(.18f), mint.copy(.045f))))
                     .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(.82f),
                         mint.copy(.12f), mint.copy(.58f))), capsule))
             }
@@ -132,8 +133,8 @@ private fun LibraryTabs(tab: Int, titles: List<String>, select: (Int) -> Unit) {
                         .selectable(selected = index == tab, role = Role.Tab, onClick = { select(index) })
                         .heightIn(min = 48.dp).padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(icons[index], null, Modifier.size(22.dp), tint = tint)
-                        Text(title, color = tint, fontWeight = FontWeight.SemiBold,
+                        Icon(icons[index], null, Modifier.size(22.dp).glyphContrast(), tint = tint)
+                        Text(title, Modifier.labelContrast(), style = TextStyle(shadow = Shadow(Color.Black, blurRadius = 7f)), color = tint, fontWeight = FontWeight.SemiBold,
                             fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -259,101 +260,107 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
                 }
             }
         }
-        if (tab == 1 && service != "Trên máy") {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                onlineStates.SaveableStateProvider(service) {
-                    val panel: @Composable () -> Unit = {
-                        Online(service, query, Modifier.fillMaxSize(), engine, ui, onExpand)
+        ListWithDock(Modifier.weight(1f).fillMaxWidth(), list = { inset ->
+            if (tab == 1 && service != "Trên máy") {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    onlineStates.SaveableStateProvider(service) {
+                        val panel: @Composable () -> Unit = {
+                            Online(service, query, Modifier.fillMaxSize(), engine, ui, onExpand, inset)
+                        }
+                        if (service == "SoundCloud") SoundCloudGate(engine, inset) { panel() } else panel()
                     }
-                    if (service == "SoundCloud") SoundCloudGate(engine) { panel() } else panel()
                 }
-            }
-        } else {
-        if (loading) {
-            LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp)
-                .semantics { contentDescription = "Đang tải thư viện" }, color = mint)
-        }
-        key(tab) {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=listState,contentPadding=PaddingValues(vertical=10.dp)) {
-                if (tab == 0 && (!loading || songs.isNotEmpty())) item {
-                    val current = ui.current
-                    val featured = current ?: songs.firstOrNull()
-                    ListeningCard(featured, current != null && ui.playing) {
-                        when {
-                            featured == null -> add()
-                            current == null -> engine.play(featured)
-                            else -> engine.toggle()
+            } else {
+                if (loading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp)
+                        .semantics { contentDescription = "Đang tải thư viện" }, color = mint)
+                }
+                key(tab) {
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=listState,contentPadding=PaddingValues(top=10.dp, bottom=inset + 10.dp)) {
+                        if (tab == 0 && (!loading || songs.isNotEmpty())) item {
+                            val current = ui.current
+                            val featured = current ?: songs.firstOrNull()
+                            ListeningCard(featured, current != null && ui.playing) {
+                                when {
+                                    featured == null -> add()
+                                    current == null -> engine.play(featured)
+                                    else -> engine.toggle()
+                                }
+                            }
+                        }
+                        if(tab==0 && songs.isEmpty()) item {
+                            TextButton(onClick={ service="Audius"; query=""; tab=1 },
+                                modifier=Modifier.fillMaxWidth().padding(top=10.dp)) {
+                                Icon(Icons.Rounded.Explore,null,tint=mint)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Khám phá nhạc trực tuyến",color=mint)
+                            }
+                        }
+                        item {
+                            Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                                Text(when(tab){1->if(query.isBlank()) "Tất cả bài hát" else "Kết quả";2->"Bài hát · A–Z";else->"Nhạc trên máy"},
+                                    Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=19.sp,color=Color.White)
+                                Text("${songs.size} bài",color=faded,fontSize=13.sp)
+                            }
+                        }
+                        if(!loading && songs.isEmpty() && tab != 0) item {
+                            Column(Modifier.fillMaxWidth().padding(vertical=18.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                                Icon(Icons.Rounded.GraphicEq,null,Modifier.size(36.dp),tint=mint)
+                                Spacer(Modifier.height(10.dp))
+                                Text(if(ui.tracks.isEmpty()) "Thêm bài hát đầu tiên từ thiết bị" else "Không tìm thấy bài hát",color=faded)
+                                if (ui.tracks.isEmpty()) {
+                                    TextButton(onClick=add) { Text("Chọn một hoặc nhiều tệp",color=mint) }
+                                } else {
+                                    TextButton(onClick={ query = "" }) { Text("Xem tất cả bài hát",color=mint) }
+                                }
+                            }
+                        }
+                        items(songs,key={it.id}) { song ->
+                            val active = song.id==ui.current?.id
+                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                .background(if (active) mint.copy(alpha = .12f) else Color.Transparent)
+                                .clickable {
+                                    focus.clearFocus()
+                                    if (active) onExpand() else engine.play(song)
+                                }.padding(vertical=8.dp),
+                                verticalAlignment=Alignment.CenterVertically) {
+                                Sleeve(song,52.dp)
+                                Caption(song,Modifier.weight(1f).padding(horizontal=13.dp))
+                                Icon(if(active && ui.playing) Icons.Rounded.GraphicEq else if(active) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.PlayArrow,
+                                    if(active) "Mở trình phát" else "Phát",Modifier.padding(end=10.dp),tint=if(active) mint else faded)
+                            }
                         }
                     }
                 }
-                if(tab==0 && songs.isEmpty()) item {
-                    TextButton(onClick={ service="Audius"; query=""; tab=1 },
-                        modifier=Modifier.fillMaxWidth().padding(top=10.dp)) {
-                        Icon(Icons.Rounded.Explore,null,tint=mint)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Khám phá nhạc trực tuyến",color=mint)
-                    }
-                }
-                item {
-                    Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Text(when(tab){1->if(query.isBlank()) "Tất cả bài hát" else "Kết quả";2->"Bài hát · A–Z";else->"Nhạc trên máy"},
-                            Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=19.sp,color=Color.White)
-                        Text("${songs.size} bài",color=faded,fontSize=13.sp)
-                    }
-                }
-                if(!loading && songs.isEmpty() && tab != 0) item {
-                    Column(Modifier.fillMaxWidth().padding(vertical=18.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                        Icon(Icons.Rounded.GraphicEq,null,Modifier.size(36.dp),tint=mint)
-                        Spacer(Modifier.height(10.dp))
-                        Text(if(ui.tracks.isEmpty()) "Thêm bài hát đầu tiên từ thiết bị" else "Không tìm thấy bài hát",color=faded)
-                        if (ui.tracks.isEmpty()) {
-                            TextButton(onClick=add) { Text("Chọn một hoặc nhiều tệp",color=mint) }
-                        } else {
-                            TextButton(onClick={ query = "" }) { Text("Xem tất cả bài hát",color=mint) }
+            }
+        }) { scene ->
+            ui.current?.let { song ->
+                DockGlass(scene, Modifier.fillMaxWidth(), 24.dp) {
+                    Column {
+                        Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Mở trình phát", onClick = onExpand).padding(9.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            Box(Modifier.playerBounds(song.id, true)) { Sleeve(song,46.dp) }
+                            Caption(song,Modifier.weight(1f).padding(start=11.dp).labelContrast().playerBounds(song.id, false), floating = true)
+                            IconButton(onClick={engine.toggle()}) {
+                                Icon(if(ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    if(ui.playing) "Tạm dừng" else "Phát",Modifier.size(30.dp).glyphContrast(),tint=mint)
+                            }
+                            IconButton(onClick = { engine.next() }) {
+                                Icon(Icons.Rounded.SkipNext, "Bài tiếp",
+                                    Modifier.size(26.dp).glyphContrast(), tint = Color.White)
+                            }
                         }
+                        val fraction = if(ui.duration>0L) (ui.position.toFloat()/ui.duration).coerceIn(0f,1f) else 0f
+                        Box(Modifier.fillMaxWidth().padding(horizontal=16.dp).height(3.dp)
+                            .clip(CircleShape).background(Color.White.copy(.16f))) {
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(mint))
+                        }
+                        Spacer(Modifier.height(5.dp))
                     }
                 }
-                items(songs,key={it.id}) { song ->
-                    val active = song.id==ui.current?.id
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                        .background(if (active) mint.copy(alpha = .12f) else Color.Transparent)
-                        .clickable {
-                            focus.clearFocus()
-                            if (active) onExpand() else engine.play(song)
-                        }.padding(vertical=8.dp),
-                        verticalAlignment=Alignment.CenterVertically) {
-                        Sleeve(song,52.dp)
-                        Caption(song,Modifier.weight(1f).padding(horizontal=13.dp))
-                        Icon(if(active && ui.playing) Icons.Rounded.GraphicEq else if(active) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.PlayArrow,
-                            if(active) "Mở trình phát" else "Phát",Modifier.padding(end=10.dp),tint=if(active) mint else faded)
-                    }
-                }
+                Spacer(Modifier.height(8.dp))
             }
+            LibraryTabs(scene, tab, titles) { focus.clearFocus(); tab = it }
         }
-        }
-        ui.current?.let { song ->
-            Glass(Modifier.fillMaxWidth(),24.dp) {
-                Column {
-                Row(Modifier.fillMaxWidth().clickable(onClick=onExpand).padding(9.dp),
-                    verticalAlignment=Alignment.CenterVertically) {
-                    Box(Modifier.playerBounds(song.id, true)) { Sleeve(song,46.dp) }
-                    Caption(song,Modifier.weight(1f).padding(start=11.dp).playerBounds(song.id, false))
-                    IconButton(onClick={engine.toggle()}) {
-                        Icon(if(ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            if(ui.playing) "Tạm dừng" else "Phát",Modifier.size(30.dp),tint=mint)
-                    }
-                    IconButton(onClick={engine.next()}) { Icon(Icons.Rounded.SkipNext,"Bài tiếp",tint=Color.White) }
-                }
-                val fraction = if(ui.duration>0L) (ui.position.toFloat()/ui.duration).coerceIn(0f,1f) else 0f
-                Box(Modifier.fillMaxWidth().padding(horizontal=16.dp).height(3.dp)
-                    .clip(CircleShape).background(Color.White.copy(.16f))) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(mint))
-                }
-                Spacer(Modifier.height(5.dp))
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-        LibraryTabs(tab, titles) { focus.clearFocus(); tab = it }
     }
 }
