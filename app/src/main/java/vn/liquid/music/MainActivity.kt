@@ -37,15 +37,27 @@ class MainActivity : ComponentActivity() {
             var expanded by rememberSaveable { mutableStateOf(false) }
             BackHandler(expanded) { expanded = false }
             val art = ui.current?.art
-            val tint by animateColorAsState(remember(art) {
-                if (art == null) Color(0xFF8866EF) else {
-                    val sample = android.graphics.Bitmap.createScaledBitmap(art, 1, 1, true)
-                    lerp(Color(0xFF8866EF), Color(sample.getPixel(0, 0)), .72f)
-                }
-            }, tween(700), label = "palette")
+            // Sample once per cover, never per playback tick. Hue accents survive monochrome art.
+            val colors = remember(art) {
+                val defaults = listOf(Color(0xFF8866EF), Color(0xFF397AB9),
+                    Color(0xFFAE609B), Color(0xFF22A5AB))
+                if (art == null) defaults else runCatching {
+                    val tile = android.graphics.Bitmap.createScaledBitmap(art, 8, 8, true)
+                    defaults.mapIndexed { index, base ->
+                        var mean = base
+                        var count = 0
+                        for (y in 0..3) for (x in 0..3) {
+                            val sample = Color(tile.getPixel(x + index % 2 * 4, y + index / 2 * 4))
+                            if (sample.alpha > .5f) mean = lerp(mean, sample, 1f / (++count))
+                        }
+                        lerp(base, mean, .72f)
+                    }
+                }.getOrDefault(defaults)
+            }
+            val palette = colors.map { animateColorAsState(it, tween(640), label = "cover").value }
             var size by remember { mutableStateOf(IntSize(1,1)) }
             MaterialTheme(colorScheme = darkColorScheme(primary=Color(0xFFB1FCE3))) {
-                CompositionLocalProvider(Scene provides Backdrop(size,tint)) {
+                CompositionLocalProvider(Scene provides Backdrop(size,palette)) {
                     Box(Modifier.fillMaxSize().onSizeChanged { size = it }.optics(0.dp)) {
                         val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                         PlayerScene(expanded) { full ->
@@ -61,7 +73,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class Backdrop(val size: IntSize, val color: Color)
+private data class Backdrop(val size: IntSize, val palette: List<Color>)
 private val Scene = staticCompositionLocalOf<Backdrop> { error("Missing backdrop") }
 
 @Composable
@@ -72,7 +84,7 @@ fun Glass(modifier: Modifier = Modifier, radius: Dp = 28.dp, content: @Composabl
     val gleam = animateFloatAsState(if (down) .21f else 0f,
         tween(if (down) 90 else 380), label = "glass light")
     Box(modifier.shadow(14.dp, shape, ambientColor = Color.Black.copy(.34f),
-        spotColor = Color.Black.copy(.54f)).clip(shape).optics(radius)
+        spotColor = Color.Black.copy(.54f)).clip(shape).optics(radius, { touch }, { gleam.value })
         .pointerInput(Unit) {
             try {
                 awaitPointerEventScope {
@@ -96,11 +108,12 @@ fun Glass(modifier: Modifier = Modifier, radius: Dp = 28.dp, content: @Composabl
 }
 
 @Composable
-private fun Modifier.optics(radius: Dp): Modifier {
+private fun Modifier.optics(radius: Dp, point: () -> Offset = { Offset.Zero }, strength: () -> Float = { 0f }): Modifier {
     val scene = Scene.current
     val fallback = background(Brush.linearGradient(if(radius.value==0f)
-        listOf(Color(0xFF392958),Color(0xFF101224),Color(0xFF154041))
-        else listOf(lerp(Color(0xFF202436), scene.color, .30f).copy(.81f),
+        listOf(lerp(Color(0xFF101224),scene.palette[0],.45f), Color(0xFF101224),
+            lerp(Color(0xFF101224),scene.palette[3],.38f))
+        else listOf(lerp(Color(0xFF202436), scene.palette[0], .30f).copy(.81f),
             Color(0xB8181C2D), Color(0xAE354B58))))
     if(Build.VERSION.SDK_INT < 33) return fallback
     val shader = remember { runCatching { RuntimeShader(LENS) }.getOrNull() } ?: return fallback
@@ -111,7 +124,9 @@ private fun Modifier.optics(radius: Dp): Modifier {
         shader.setFloatUniform("extent",size.width,size.height)
         shader.setFloatUniform("radius",radius.toPx())
         shader.setFloatUniform("pixel", density)
-        shader.setFloatUniform("hue",scene.color.red,scene.color.green,scene.color.blue)
+        scene.palette.forEachIndexed { i, c -> shader.setFloatUniform("tone$i", c.red, c.green, c.blue) }
+        val focus = point()
+        shader.setFloatUniform("finger", focus.x, focus.y, strength())
         val brush = ShaderBrush(shader)
         onDrawBehind { drawRect(brush) }
     }
@@ -124,19 +139,26 @@ uniform float2 offsetPx;
 uniform float2 extent;
 uniform float radius;
 uniform float pixel;
-uniform float3 hue;
+uniform float3 tone0;
+uniform float3 tone1;
+uniform float3 tone2;
+uniform float3 tone3;
+uniform float3 finger;
 float3 field(float2 p) {
     float2 uv = p/max(screen,float2(1.));
     float2 a = uv - float2(.13,.21);
     float2 b = uv - float2(.96,.85);
     float wave = uv.y - .83 + .115*sin(uv.x*4.3 + .35);
     float arc = uv.y - .32 - .13*cos(uv.x*3.7);
-    float3 ice = mix(float3(.10,.75,.82),hue.brg,.32);
-    return float3(.027,.033,.066) + hue*.51*exp(-5.5*dot(a,a))
-        + ice*.39*exp(-6.*dot(b,b))
+    float2 blend = smoothstep(float2(.04),float2(.96),uv);
+    float3 hue = mix(tone0,tone1,blend.x);
+    float3 ice = mix(tone2,tone3,blend.x);
+    float3 veil = mix(hue,ice,blend.y);
+    return float3(.027,.033,.066) + veil*.15 + hue*.36*exp(-5.5*dot(a,a))
+        + ice*.28*exp(-6.*dot(b,b))
         + hue*.22*exp(-72.*wave*wave)
         + ice*.31*exp(-1350.*wave*wave)
-        + float3(.18,.12,.23)*exp(-250.*arc*arc);
+        + tone1*.24*exp(-250.*arc*arc);
 }
 half4 main(float2 p) {
     float2 world = p+offsetPx;
@@ -151,6 +173,13 @@ half4 main(float2 p) {
     float bevel = min(15.*pixel,r*.85);
     float slope = 1.-smoothstep(0.,bevel,d);
     float2 bent = world-local*.035-n*bevel*1.12*slope;
+    float glow = 0.;
+    if (finger.z > .001) {
+        float2 delta = p-finger.xy;
+        float2 unit = delta/(pixel*64.);
+        glow = finger.z*exp(-dot(unit,unit));
+        bent -= delta*glow*1.85;
+    }
     float3 c = field(bent);
     if (d < bevel) {
         float2 split = n*slope*pixel*1.35;
@@ -164,7 +193,7 @@ half4 main(float2 p) {
     float inner = .13*glint*exp(-.25*(depth-3.)*(depth-3.));
     float wash = .048 + .032*(1.-p.y/max(extent.y,1.));
     c = c*.63 + float3(.84,.91,1.)*wash;
-    c += rim+inner+slope*(.034+.074*facing);
+    c += glow*slope*.62+rim+inner+slope*(.034+.074*facing);
     return half4(clamp(c,0.,1.),1.);
 }
 """
