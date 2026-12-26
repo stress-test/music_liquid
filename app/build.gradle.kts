@@ -7,11 +7,11 @@ android {
     namespace = "vn.liquid.music"
     compileSdk = 35
     defaultConfig {
-        applicationId = "vn.liquid.music"
+        applicationId = "vn.liquid.music.nativepreview"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5.0-test"
+        versionCode = 6
+        versionName = "0.6.0-test"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -22,6 +22,10 @@ android {
 }
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
+    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
