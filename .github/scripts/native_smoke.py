@@ -1,0 +1,76 @@
+"""Exercise the installed APK through the accessibility hierarchy, without starting a network track."""
+import pathlib, re, subprocess, time, xml.etree.ElementTree as ET
+
+out = pathlib.Path("check")
+out.mkdir(exist_ok=True)
+def adb(*args):
+    return subprocess.check_output(["adb",*args],timeout=35)
+def shell(*args):
+    return adb("shell",*args).decode().strip()
+def picture(name):
+    (out/(name+".png")).write_bytes(adb("exec-out","screencap","-p"))
+def find(label, wait=25):
+    end=time.monotonic()+wait
+    while time.monotonic() < end:
+        shell("uiautomator","dump","/sdcard/liquid.xml")
+        try:
+            tree=ET.fromstring(shell("cat","/sdcard/liquid.xml"))
+        except (ET.ParseError,subprocess.CalledProcessError):
+            time.sleep(1)
+            continue
+        for node in tree.iter("node"):
+            if label in [node.get("text"),node.get("content-desc")] or label in node.get("text","").split("\n"):
+                return [int(i) for i in re.findall(r"\d+",node.get("bounds"))]
+        time.sleep(1)
+    picture("problem")
+    raise AssertionError(label)
+def tap(label):
+    x,y,r,b=find(label)
+    shell("input","tap",str((x+r)//2),str((y+b)//2))
+    time.sleep(1)
+pkg="vn.liquid.music.nativepreview"
+try:
+    print(adb("install","-r","dist/app-debug.apk"))
+    print(shell("am","start","-W","-n",pkg+"/vn.liquid.music.MainActivity"))
+    find("Liquid",50)
+    picture("home")
+    tap("Tìm kiếm")
+    find("Audius")
+    try:
+        find("Phát trực tuyến",28)
+        print("Audius returned results")
+    except AssertionError:
+        print("No live results on this network")
+    picture("audius")
+    tap("Archive")
+    find("Phát trực tuyến")
+    picture("archive")
+    tap("SoundCloud")
+    find("Dùng mã cho phiên này")
+    picture("session")
+    assert pkg in shell("dumpsys","activity","activities")
+    print("Native search, local seed catalog and credential screen passed")
+    # A silent WAV is enough to check SAF, MediaSession, the native player and its queue.
+    import wave
+    with wave.open("Liquid-sample.wav","wb") as wav:
+        wav.setparams((1,2,16000,0,"NONE","not compressed"))
+        wav.writeframes(bytes(16000*2*60))
+    adb("push","Liquid-sample.wav","/sdcard/Download/Liquid-sample.wav")
+    shell("am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Download/Liquid-sample.wav")
+    tap("Thư viện")
+    tap("Thêm nhạc")
+    find("Liquid-sample.wav",18)
+    tap("Liquid-sample.wav")
+    time.sleep(3)
+    tap("Liquid-sample")
+    find("Hàng đợi")
+    tap("Phát")
+    find("Tạm dừng")
+    time.sleep(2)
+    picture("player")
+    tap("Hàng đợi")
+    find("Hàng đợi · 1")
+    picture("queue")
+    print("Native playback of silent WAV and queue passed")
+finally:
+    (out/"crash.txt").write_text(shell("logcat","-b","crash","-d","-t","150"))
