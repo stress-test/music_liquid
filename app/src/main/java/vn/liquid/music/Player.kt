@@ -1,4 +1,21 @@
+@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class,
+    androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package vn.liquid.music
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.nestedscroll.*
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.launch
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -27,17 +44,76 @@ import java.util.Locale
 private val pearl = Color(0xFFF7FAFF)
 private val sea = Color(0xFF94F9DC)
 
+private class SceneScopes(val shared: SharedTransitionScope, val visible: AnimatedVisibilityScope)
+private val LocalPlayerScene = staticCompositionLocalOf<SceneScopes?> { null }
+
+// Host both screens under the same transition without recreating the playback engine.
+@Composable
+fun PlayerScene(expanded: Boolean, screen: @Composable (Boolean) -> Unit) {
+    SharedTransitionLayout(Modifier.fillMaxSize()) {
+        val shared = this
+        AnimatedContent(expanded, transitionSpec = {
+            fadeIn(tween(280)) togetherWith fadeOut(tween(240))
+        }, label = "player") { full ->
+            val scopes = remember(shared, this) { SceneScopes(shared, this) }
+            CompositionLocalProvider(LocalPlayerScene provides scopes) { screen(full) }
+        }
+    }
+}
+
+@Composable
+fun Modifier.playerBounds(id: String?, cover: Boolean): Modifier {
+    val scene = LocalPlayerScene.current ?: return this
+    if (id == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) return this
+    val base = this
+    return with(scene.shared) {
+        base.sharedBounds(rememberSharedContentState(id to cover), scene.visible,
+            boundsTransform = { _, _ -> tween(360, easing = FastOutSlowInEasing) })
+    }
+}
+
 @Composable
 fun Player(ui: MusicUi, engine: Engine, onCollapse: () -> Unit) {
     val track = ui.current
+    val threshold = with(LocalDensity.current) { 116.dp.toPx() }
+    val collapse by rememberUpdatedState(onCollapse)
+    val scope = rememberCoroutineScope()
+    var pull by remember(threshold) { mutableFloatStateOf(0f) }
+    val scroll = rememberScrollState()
+    val dismiss = remember(threshold, scroll) {
+        object : NestedScrollConnection {
+            var settling: kotlinx.coroutines.Job? = null
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || scroll.value != 0 ||
+                    (pull == 0f && available.y <= 0f)) return Offset.Zero
+                settling?.cancel()
+                val old = pull
+                pull = pullOffset(pull, available.y, threshold)
+                return Offset(0f, pull - old)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (pull == 0f) return Velocity.Zero
+                if (shouldCollapse(pull, threshold)) collapse()
+                else settling = scope.launch {
+                    animate(pull, 0f, animationSpec = tween(210)) { value, _ -> pull = value }
+                }
+                return Velocity(0f, available.y)
+            }
+        }
+    }
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = .24f))
+        Modifier.fillMaxSize().nestedScroll(dismiss).graphicsLayer {
+            translationY = pull
+            alpha = 1f - .16f * pull / threshold
+        }.background(Color.Black.copy(alpha = .24f))
             .safeDrawingPadding().padding(horizontal = 22.dp)
     ) {
         val wide = maxWidth > maxHeight && maxWidth >= 560.dp
         val side = if (wide) minOf(maxWidth * .43f, maxHeight - 74.dp, 480.dp)
             else minOf(maxWidth - 12.dp, maxHeight - 378.dp, 460.dp)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        Column(Modifier.fillMaxSize().verticalScroll(scroll),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
                 IconButton(onClick = onCollapse, modifier = Modifier.align(Alignment.CenterStart)) {
@@ -47,14 +123,14 @@ fun Player(ui: MusicUi, engine: Engine, onCollapse: () -> Unit) {
                     color = pearl, fontSize = 12.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
             }
             if (wide) {
-                Row(Modifier.fillMaxWidth().heightIn(min = (maxHeight - 56.dp).coerceAtLeast(0.dp)),
+                Row(Modifier.fillMaxWidth().heightIn(min = (this@BoxWithConstraints.maxHeight - 56.dp).coerceAtLeast(0.dp)),
                     horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically) {
                     RecordSleeve(track, ui.playing, side.coerceAtLeast(160.dp))
                     PlayerControls(ui, engine, Modifier.weight(1f).widthIn(max = 460.dp))
                 }
             } else {
-                Column(Modifier.heightIn(min = (maxHeight - 56.dp).coerceAtLeast(0.dp)),
+                Column(Modifier.heightIn(min = (this@BoxWithConstraints.maxHeight - 56.dp).coerceAtLeast(0.dp)),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceEvenly) {
                     RecordSleeve(track, ui.playing, side.coerceAtLeast(174.dp))
@@ -70,7 +146,7 @@ fun Player(ui: MusicUi, engine: Engine, onCollapse: () -> Unit) {
 private fun RecordSleeve(track: Track?, playing: Boolean, side: Dp) {
     val zoom by animateFloatAsState(if (playing) 1f else .91f, tween(420), label = "sleeve")
     val corners = RoundedCornerShape(28.dp)
-    Crossfade(track, modifier = Modifier.size(side).scale(zoom).shadow(20.dp, corners)
+    Crossfade(track, modifier = Modifier.playerBounds(track?.id, true).size(side).scale(zoom).shadow(20.dp, corners)
         .clip(corners).background(Color(0xFF131C31))
         .border(1.dp, Color.White.copy(alpha = .19f), corners),
         animationSpec = tween(380), label = "art") { song ->
@@ -79,19 +155,27 @@ private fun RecordSleeve(track: Track?, playing: Boolean, side: Dp) {
             Image(remember(bitmap) { bitmap.asImageBitmap() }, "Ảnh bìa",
                 Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
+            val spin = remember { Animatable(0f) }
+            LaunchedEffect(playing) {
+                if (playing && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    spin.animateTo(spin.value + 360f, infiniteRepeatable(tween(12000, easing = LinearEasing)))
+                }
+            }
             Canvas(Modifier.fillMaxSize()) {
                 val r = size.minDimension * .444f
                 drawRect(Brush.linearGradient(listOf(Color(0xFF649697), Color(0xFF30375D),
                     Color(0xFF886896))))
                 drawCircle(Color.Black.copy(alpha = .32f), r, center + Offset(0f, r * .04f))
-                drawCircle(Brush.sweepGradient(listOf(Color(0xFF080D19), Color(0xFF495261),
-                    Color(0xFF101425), Color(0xFF060914), Color(0xFF454053), Color(0xFF080D19))), r)
-                for (ring in 16..48) {
-                    drawCircle(pearl.copy(alpha = if (ring % 6 == 0) .15f else .065f),
-                        r * ring / 50f, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+                rotate(spin.value) {
+                    drawCircle(Brush.sweepGradient(listOf(Color(0xFF080D19), Color(0xFF495261),
+                        Color(0xFF101425), Color(0xFF060914), Color(0xFF454053), Color(0xFF080D19))), r)
+                    for (ring in 16..48) {
+                        drawCircle(pearl.copy(alpha = if (ring % 6 == 0) .15f else .065f),
+                            r * ring / 50f, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+                    }
+                    drawCircle(Brush.linearGradient(listOf(sea, Color(0xFF9BA2FA))), r * .305f)
+                    drawCircle(Color(0xFF131C31), r * .045f)
                 }
-                drawCircle(Brush.linearGradient(listOf(sea, Color(0xFF9BA2FA))), r * .305f)
-                drawCircle(Color(0xFF131C31), r * .045f)
             }
         }
     }
@@ -102,7 +186,7 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
     val track = ui.current
     val duration = ui.duration.coerceAtLeast(0L)
     Column(modifier.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(track?.title ?: "Chưa chọn bài hát", Modifier.fillMaxWidth(), color = pearl,
+        Text(track?.title ?: "Chưa chọn bài hát", Modifier.fillMaxWidth().playerBounds(track?.id, false), color = pearl,
             fontWeight = FontWeight.Bold, fontSize = 25.sp, lineHeight = 30.sp,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(4.dp))
@@ -119,6 +203,10 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
             val elapsedText = clockLabel(elapsed)
             val totalText = if (canSeek) clockLabel(duration) else "–:–"
             Slider(
+                thumb = {
+                    Box(Modifier.size(22.dp).shadow(5.dp, CircleShape).background(pearl, CircleShape)
+                        .border(2.dp, sea, CircleShape))
+                },
                 value = preview ?: (position.toFloat() / duration.coerceAtLeast(1L)),
                 onValueChange = { preview = it },
                 enabled = canSeek,
@@ -129,7 +217,7 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
                         engine.seek(target(fraction))
                     }
                 },
-                modifier = Modifier.fillMaxWidth().semantics {
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
                     contentDescription = "Tua bài hát"
                     stateDescription = if (canSeek) "$elapsedText trên $totalText" else "Chưa có thời lượng"
                 },
@@ -161,8 +249,13 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
                         IconButton(onClick = { engine.previous() }, enabled = track != null) {
                             Icon(Icons.Rounded.SkipPrevious, "Bài trước", Modifier.size(33.dp), tint = pearl)
                         }
+                        val press = remember { MutableInteractionSource() }
+                        val pressed by press.collectIsPressedAsState()
+                        val scale by animateFloatAsState(if (pressed) .90f else 1f, tween(110), label = "press")
                         IconButton(onClick = { engine.toggle() }, enabled = track != null,
-                            modifier = Modifier.size(62.dp).background(pearl, CircleShape)) {
+                            interactionSource = press,
+                            modifier = Modifier.size(62.dp).scale(scale).shadow(7.dp, CircleShape)
+                                .background(Brush.linearGradient(listOf(pearl, sea)), CircleShape)) {
                             Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 if (ui.playing) "Tạm dừng" else "Phát", Modifier.size(36.dp),
                                 tint = Color(0xFF131828))
@@ -191,6 +284,11 @@ private fun ModeButton(icon: ImageVector, label: String, enabled: Boolean, toggl
         Icon(icon, label, Modifier.size(22.dp), tint = tint)
     }
 }
+
+private fun pullOffset(current: Float, delta: Float, threshold: Float) =
+    (current + delta).coerceIn(0f, threshold * 2f)
+
+private fun shouldCollapse(pull: Float, threshold: Float) = pull >= threshold
 
 private fun clockLabel(ms: Long): String {
     val seconds = ms / 1000
