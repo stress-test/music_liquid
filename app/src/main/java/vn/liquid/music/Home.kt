@@ -33,7 +33,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private val marks = Regex("\\p{M}+")
@@ -147,24 +146,14 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
     val titles = listOf("Trang chủ","Tìm kiếm","Thư viện")
-    var pending by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val progress = engine.importProgress.collectAsState()
+    val importing by remember(progress) { derivedStateOf { progress.value.active } }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         val known = ui.tracks.mapTo(hashSetOf()) { song -> song.id }
         val fresh = it.distinct().filterNot { uri -> uri.toString() in known }
         if (fresh.isNotEmpty()) {
-            pending = pending + fresh.map { uri -> uri.toString() }
             engine.importFiles(fresh)
         }
-    }
-    // Engine exposes new tracks in batches, without a completion event for rejected files.
-    LaunchedEffect(pending) {
-        if (pending.isNotEmpty()) {
-            delay(30_000)
-            pending = emptySet()
-        }
-    }
-    LaunchedEffect(ui.tracks) {
-        if (pending.isNotEmpty()) pending = pending - ui.tracks.map { it.id }.toSet()
     }
     val add: () -> Unit = { picker.launch(arrayOf("audio/*")) }
     var online by rememberSaveable { mutableStateOf(true) }
@@ -184,7 +173,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         }
     }
     val index = entries.orEmpty()
-    val loading = pending.isNotEmpty() || (tab != 0 && entries == null)
+    val loading = importing || (tab != 0 && entries == null)
     val songs = when (tab) {
         1 -> remember(index, query) {
             val terms = searchKey(query).split(spaces).filter { it.isNotEmpty() }
@@ -241,6 +230,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
             FilterChip(online, { online = true }, { Text("Trực tuyến") })
         }
         if (tab == 1 && online) Online(query, Modifier.weight(1f), engine, ui, onExpand) else {
+        ImportStatus(progress)
         if (loading) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp)
                 .semantics { contentDescription = "Đang tải thư viện" }, color = mint)
@@ -312,4 +302,16 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         }
         LibraryTabs(tab, titles) { focus.clearFocus(); tab = it }
     }
+}
+
+
+@Composable
+private fun ImportStatus(progress: State<ImportProgress>) {
+    val status = progress.value
+    if (!status.active && status.failed == 0) return
+    val label = buildList {
+        if (status.active) add("Đang đọc ${status.done}/${status.total} tệp")
+        if (status.failed > 0) add("Không đọc được ${status.failed} tệp")
+    }.joinToString(" · ")
+    Text(label, color = Color.White, fontSize = 13.sp)
 }
