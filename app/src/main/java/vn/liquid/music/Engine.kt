@@ -7,6 +7,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.media3.common.AudioAttributes
@@ -45,22 +47,70 @@ data class MusicUi(
     val repeat: Boolean = false
 )
 
+private const val LIBRARY = "music_library"
+
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+
+    private val prefs by lazy { getSharedPreferences(LIBRARY, 0) }
+    private val handler = Handler(Looper.getMainLooper())
+    private val checkpoint = object : Runnable {
+        override fun run() {
+            val player = session?.player ?: return
+            if (player.isPlaying) {
+                savePlayback(player)
+                handler.postDelayed(this, 10_000L)
+            }
+        }
+    }
+
+    private fun savePlayback(player: Player) {
+        val edit = prefs.edit()
+            .putBoolean("shuffle", player.shuffleModeEnabled)
+            .putBoolean("repeatOne", player.repeatMode == Player.REPEAT_MODE_ONE)
+        player.currentMediaItem?.let { item ->
+            val ended = player.playbackState == Player.STATE_ENDED
+            edit.putString("lastTrack", item.mediaId)
+                .putLong("lastPosition", if (ended) 0L else player.currentPosition.coerceAtLeast(0L))
+        }
+        edit.apply()
+    }
+
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) {
+                handler.removeCallbacks(checkpoint)
+                if (player.isPlaying) handler.postDelayed(checkpoint, 10_000L)
+            }
+            if (events.containsAny(
+                    Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
+                    Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED
+                )
+            ) savePlayback(player)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         val player = ExoPlayer.Builder(this)
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .setHandleAudioBecomingNoisy(true)
             .build()
+        player.shuffleModeEnabled = prefs.getBoolean("shuffle", false)
+        if (prefs.getBoolean("repeatOne", false)) player.repeatMode = Player.REPEAT_MODE_ONE
+        player.addListener(listener)
         session = MediaSession.Builder(this, player).build()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        handler.removeCallbacks(checkpoint)
         session?.run {
+            player.removeListener(listener)
+            savePlayback(player)
             player.release()
             release()
         }
@@ -72,7 +122,7 @@ class PlaybackService : MediaSessionService() {
 class Engine(application: Application) : AndroidViewModel(application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val resolver = application.contentResolver
-    private val prefs = application.getSharedPreferences("music_library", 0)
+    private val prefs = application.getSharedPreferences(LIBRARY, 0)
     private val mutable = MutableStateFlow(MusicUi())
     val ui: StateFlow<MusicUi> = mutable
     private val imports = Mutex()
@@ -92,7 +142,7 @@ class Engine(application: Application) : AndroidViewModel(application) {
                 val player = runCatching { connection.get() }.getOrNull() ?: return@launch
                 controller = player
                 player.addListener(listener)
-                if (player.mediaItemCount > 0) appendMissing(player)
+                appendMissing(player)
                 pending?.let { play(it) }
                 sync()
                 while (isActive) {
@@ -134,7 +184,7 @@ class Engine(application: Application) : AndroidViewModel(application) {
         val all = old + additions
         mutable.value = ui.value.copy(tracks = all, current = ui.value.current ?: all.first())
         if (persist) prefs.edit().putString("ids", JSONArray(all.map { it.id }).toString()).apply()
-        controller?.let { if (it.mediaItemCount > 0) appendMissing(it) }
+        controller?.let(::appendMissing)
         sync()
     }
 
@@ -175,7 +225,17 @@ class Engine(application: Application) : AndroidViewModel(application) {
                 .setMediaMetadata(MediaMetadata.Builder().setTitle(it.title).setArtist(it.artist).build())
                 .build()
         }
-        if (items.isNotEmpty()) player.addMediaItems(items)
+        if (items.isEmpty()) return
+        // A service still playing in the background owns its queue and position.
+        if (existing.isNotEmpty()) {
+            player.addMediaItems(items)
+            return
+        }
+        val savedId = prefs.getString("lastTrack", null)
+        val index = items.indexOfFirst { it.mediaId == savedId }
+        val position = if (index >= 0) prefs.getLong("lastPosition", 0L).coerceAtLeast(0L) else 0L
+        // Restore paused. Only explicit playback controls should start audio.
+        player.setMediaItems(items, index.coerceAtLeast(0), position)
     }
 
     private fun sync() {
@@ -231,14 +291,23 @@ class Engine(application: Application) : AndroidViewModel(application) {
         val count = player.mediaItemCount
         if (count == 0) return
         val index = if (direction > 0) player.nextMediaItemIndex else player.previousMediaItemIndex
-        player.seekToDefaultPosition(if (index != C.INDEX_UNSET) index else if (direction > 0) 0 else count - 1)
+        val timeline = player.currentTimeline
+        val target = when {
+            index != C.INDEX_UNSET -> index
+            direction > 0 -> timeline.getFirstWindowIndex(player.shuffleModeEnabled)
+            else -> timeline.getLastWindowIndex(player.shuffleModeEnabled)
+        }
+        if (target == C.INDEX_UNSET) return
+        player.seekToDefaultPosition(target)
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         player.play()
         sync()
     }
 
     fun seek(ms: Long) {
-        controller?.seekTo(ms.coerceIn(0L, ui.value.duration))
+        val duration = ui.value.duration
+        if (duration <= 0L) return
+        controller?.seekTo(ms.coerceIn(0L, duration))
         sync()
     }
 
