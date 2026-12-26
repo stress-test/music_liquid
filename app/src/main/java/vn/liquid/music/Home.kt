@@ -1,5 +1,16 @@
 package vn.liquid.music
 
+import android.os.Build
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -111,10 +122,11 @@ private fun ListeningCard(song: Track?, playing: Boolean, action: () -> Unit) {
 }
 
 @Composable
-private fun LibraryTabs(tab: Int, titles: List<String>, select: (Int) -> Unit) {
+private fun LibraryTabs(tab: Int, titles: List<String>, scene: ScrollScene?, select: (Int) -> Unit) {
     val icons = listOf(Icons.Rounded.Home, Icons.Rounded.Search, Icons.Rounded.LibraryMusic)
     Glass(Modifier.fillMaxWidth().padding(bottom = 9.dp), 32.dp) {
-        BoxWithConstraints(Modifier.fillMaxWidth().background(Color(0xBD101527)).padding(5.dp)) {
+        RefractedList(scene, 32.dp)
+        BoxWithConstraints(Modifier.fillMaxWidth().background(Color(0x61101527)).padding(5.dp)) {
             val width = maxWidth / titles.size
             val position by animateDpAsState(width * tab, label = "Library tab")
             val capsule = RoundedCornerShape(27.dp)
@@ -261,78 +273,153 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
                 }
             }
         }
-        if (showingService) key(service) {
-            ServicePanel(service,submitted,Modifier.weight(1f),engine)
-        } else if (tab == 1 && service=="Archive") Online(query, Modifier.weight(1f), engine, ui, onExpand) else {
-        if (loading) {
-            LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp)
-                .semantics { contentDescription = "Đang tải thư viện" }, color = mint)
-        }
-        key(tab) {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=listState,contentPadding=PaddingValues(vertical=10.dp)) {
-                if (tab == 0 && (!loading || songs.isNotEmpty())) item {
-                    val current = ui.current
-                    val featured = current ?: songs.firstOrNull()
-                    ListeningCard(featured, current != null && ui.playing) {
-                        when {
-                            featured == null -> add()
-                            current == null -> engine.play(featured)
-                            else -> engine.toggle()
+        val recording = rememberGraphicsLayer()
+        val scene = if (showingService) null else remember(recording) { ScrollScene(recording) }
+        var dockHeight by remember { mutableIntStateOf(0) }
+        val inset = with(LocalDensity.current) { dockHeight.toDp() }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Column(Modifier.fillMaxSize().captureList(scene)) {
+                if (showingService) key(service) {
+                    ServicePanel(service,submitted,Modifier.weight(1f).padding(bottom = inset),engine)
+                } else if (tab == 1 && service=="Archive") Online(query, Modifier.weight(1f), engine, ui, onExpand, inset) else {
+                if (loading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp)
+                        .semantics { contentDescription = "Đang tải thư viện" }, color = mint)
+                }
+                key(tab) {
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=listState,contentPadding=PaddingValues(top=10.dp, bottom=inset + 10.dp)) {
+                        if (tab == 0 && (!loading || songs.isNotEmpty())) item {
+                            val current = ui.current
+                            val featured = current ?: songs.firstOrNull()
+                            ListeningCard(featured, current != null && ui.playing) {
+                                when {
+                                    featured == null -> add()
+                                    current == null -> engine.play(featured)
+                                    else -> engine.toggle()
+                                }
+                            }
+                        }
+                        item {
+                            Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                                Text(when(tab){1->if(query.isBlank()) "Tất cả bài hát" else "Kết quả";2->"Bài hát · A–Z";else->"Nhạc trên máy"},
+                                    Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=19.sp,color=Color.White)
+                                Text("${songs.size} bài",color=faded,fontSize=13.sp)
+                            }
+                        }
+                        if(!loading && songs.isEmpty() && tab != 0) item {
+                            Column(Modifier.fillMaxWidth().padding(vertical=18.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                                Icon(Icons.Rounded.GraphicEq,null,Modifier.size(36.dp),tint=mint)
+                                Spacer(Modifier.height(10.dp))
+                                Text(if(ui.tracks.isEmpty()) "Thêm bài hát đầu tiên từ thiết bị" else "Không tìm thấy bài hát",color=faded)
+                                if (ui.tracks.isEmpty()) {
+                                    TextButton(onClick=add) { Text("Chọn một hoặc nhiều tệp",color=mint) }
+                                } else {
+                                    TextButton(onClick={ query = "" }) { Text("Xem tất cả bài hát",color=mint) }
+                                }
+                            }
+                        }
+                        items(songs,key={it.id}) { song ->
+                            val active = song.id==ui.current?.id
+                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                .background(if (active) mint.copy(alpha = .12f) else Color.Transparent)
+                                .clickable {
+                                    focus.clearFocus()
+                                    if (active) onExpand() else engine.play(song)
+                                }.padding(vertical=8.dp),
+                                verticalAlignment=Alignment.CenterVertically) {
+                                Sleeve(song,52.dp)
+                                Caption(song,Modifier.weight(1f).padding(horizontal=13.dp))
+                                Icon(if(active && ui.playing) Icons.Rounded.GraphicEq else if(active) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.PlayArrow,
+                                    if(active) "Mở trình phát" else "Phát",Modifier.padding(end=10.dp),tint=if(active) mint else faded)
+                            }
                         }
                     }
                 }
-                item {
-                    Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Text(when(tab){1->if(query.isBlank()) "Tất cả bài hát" else "Kết quả";2->"Bài hát · A–Z";else->"Nhạc trên máy"},
-                            Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=19.sp,color=Color.White)
-                        Text("${songs.size} bài",color=faded,fontSize=13.sp)
-                    }
                 }
-                if(!loading && songs.isEmpty() && tab != 0) item {
-                    Column(Modifier.fillMaxWidth().padding(vertical=18.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                        Icon(Icons.Rounded.GraphicEq,null,Modifier.size(36.dp),tint=mint)
-                        Spacer(Modifier.height(10.dp))
-                        Text(if(ui.tracks.isEmpty()) "Thêm bài hát đầu tiên từ thiết bị" else "Không tìm thấy bài hát",color=faded)
-                        if (ui.tracks.isEmpty()) {
-                            TextButton(onClick=add) { Text("Chọn một hoặc nhiều tệp",color=mint) }
-                        } else {
-                            TextButton(onClick={ query = "" }) { Text("Xem tất cả bài hát",color=mint) }
+            }
+            Column(Modifier.align(Alignment.BottomCenter).onSizeChanged { dockHeight = it.height }) {
+                if(!showingService) ui.current?.let { song ->
+                    Glass(Modifier.fillMaxWidth(),24.dp) {
+                        RefractedList(scene, 24.dp)
+                        Row(Modifier.fillMaxWidth().clickable(onClick=onExpand).padding(9.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            Box(Modifier.playerBounds(song.id, true)) { Sleeve(song,46.dp) }
+                            Caption(song,Modifier.weight(1f).padding(start=11.dp).playerBounds(song.id, false))
+                            IconButton(onClick={engine.toggle()}) {
+                                Icon(if(ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    if(ui.playing) "Tạm dừng" else "Phát",Modifier.size(30.dp),tint=mint)
+                            }
+                            IconButton(onClick={engine.next()}) { Icon(Icons.Rounded.SkipNext,"Bài tiếp",tint=Color.White) }
                         }
                     }
+                    Spacer(Modifier.height(8.dp))
                 }
-                items(songs,key={it.id}) { song ->
-                    val active = song.id==ui.current?.id
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                        .background(if (active) mint.copy(alpha = .12f) else Color.Transparent)
-                        .clickable {
-                            focus.clearFocus()
-                            if (active) onExpand() else engine.play(song)
-                        }.padding(vertical=8.dp),
-                        verticalAlignment=Alignment.CenterVertically) {
-                        Sleeve(song,52.dp)
-                        Caption(song,Modifier.weight(1f).padding(horizontal=13.dp))
-                        Icon(if(active && ui.playing) Icons.Rounded.GraphicEq else if(active) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.PlayArrow,
-                            if(active) "Mở trình phát" else "Phát",Modifier.padding(end=10.dp),tint=if(active) mint else faded)
-                    }
-                }
+                LibraryTabs(tab, titles, scene) { focus.clearFocus(); tab = it }
             }
         }
-        }
-        if(!showingService) ui.current?.let { song ->
-            Glass(Modifier.fillMaxWidth(),24.dp) {
-                Row(Modifier.fillMaxWidth().clickable(onClick=onExpand).padding(9.dp),
-                    verticalAlignment=Alignment.CenterVertically) {
-                    Box(Modifier.playerBounds(song.id, true)) { Sleeve(song,46.dp) }
-                    Caption(song,Modifier.weight(1f).padding(start=11.dp).playerBounds(song.id, false))
-                    IconButton(onClick={engine.toggle()}) {
-                        Icon(if(ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            if(ui.playing) "Tạm dừng" else "Phát",Modifier.size(30.dp),tint=mint)
-                    }
-                    IconButton(onClick={engine.next()}) { Icon(Icons.Rounded.SkipNext,"Bài tiếp",tint=Color.White) }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-        LibraryTabs(tab, titles) { focus.clearFocus(); tab = it }
     }
 }
+
+// Only the scrolling subtree is recorded. Never sample the controls themselves.
+private class ScrollScene(val layer: GraphicsLayer) {
+    var origin by mutableStateOf(Offset.Zero)
+}
+
+private fun Modifier.captureList(scene: ScrollScene?): Modifier {
+    if (scene == null) return this
+    return onGloballyPositioned { scene.origin = it.positionInRoot() }.drawWithContent {
+        scene.layer.record { this@drawWithContent.drawContent() }
+        drawLayer(scene.layer)
+    }
+}
+
+@Composable
+private fun BoxScope.RefractedList(scene: ScrollScene?, radius: Dp) {
+    if (scene == null) return
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    var bounds by remember { mutableStateOf(IntSize.Zero) }
+    val scale = LocalDensity.current.density
+    val lens = remember(bounds, scale, radius) {
+        if (bounds.width == 0 || bounds.height == 0) null
+        else if (Build.VERSION.SDK_INT >= 33) runCatching {
+            val shader = android.graphics.RuntimeShader(SCROLL_LENS)
+            shader.setFloatUniform("extent", bounds.width.toFloat(), bounds.height.toFloat())
+            shader.setFloatUniform("radius", radius.value * scale)
+            shader.setFloatUniform("densityPx", scale)
+            android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
+        }.getOrNull() else if (Build.VERSION.SDK_INT >= 31)
+            BlurEffect(3f * scale, 3f * scale, TileMode.Clamp) else null
+    }
+    Box(Modifier.matchParentSize().onSizeChanged { bounds = it }
+        .onGloballyPositioned { origin = it.positionInRoot() }
+        .graphicsLayer {
+            compositingStrategy = CompositingStrategy.Offscreen
+            renderEffect = lens
+            alpha = if (lens == null) .16f else .46f
+        }.drawBehind {
+            val delta = scene.origin - origin
+            translate(delta.x, delta.y) { drawLayer(scene.layer) }
+        })
+}
+
+private const val SCROLL_LENS = """
+uniform shader content;
+uniform float2 extent;
+uniform float radius;
+uniform float densityPx;
+half4 main(float2 p) {
+    float2 h = extent*.5;
+    float r = min(radius,min(h.x,h.y));
+    float2 v = p-h;
+    float2 q = abs(v)-h+r;
+    float2 edge = max(q,float2(0.));
+    float d = r-length(edge)-min(max(q.x,q.y),0.);
+    float2 n = sign(v)*edge/max(length(edge),.01);
+    float bend = 1.-smoothstep(0.,min(r,18.*densityPx),d);
+    float2 uv = h+v*.96-n*bend*9.*densityPx;
+    float2 dx = float2(1.8,0.)*densityPx;
+    float2 dy = dx.yx;
+    return content.eval(uv)*.32 + (content.eval(uv+dx)+content.eval(uv-dx)
+        +content.eval(uv+dy)+content.eval(uv-dy))*.17;
+}
+"""
