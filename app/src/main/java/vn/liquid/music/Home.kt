@@ -167,7 +167,11 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         if (pending.isNotEmpty()) pending = pending - ui.tracks.map { it.id }.toSet()
     }
     val add: () -> Unit = { picker.launch(arrayOf("audio/*")) }
-    var online by rememberSaveable { mutableStateOf(true) }
+    val sources = listOf("YouTube Music","SoundCloud","Spotify","Archive","Trên máy")
+    var service by rememberSaveable { mutableStateOf("YouTube Music") }
+    var submitted by rememberSaveable { mutableStateOf("") }
+    val showingService = tab == 1 && service in sources.take(3)
+    val chipScroll = rememberScrollState()
     val focus = LocalFocusManager.current
     val homeState = rememberLazyListState()
     val searchState = rememberLazyListState()
@@ -219,10 +223,10 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
                 Row(Modifier.fillMaxWidth().heightIn(min=54.dp).padding(horizontal=14.dp),
                     verticalAlignment=Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Search,null,tint=faded)
-                    BasicTextField(query,{query=it},Modifier.weight(1f).padding(horizontal=10.dp)
+                    BasicTextField(query,{query=it; if(it.isEmpty()) submitted=""},Modifier.weight(1f).padding(horizontal=10.dp)
                         .semantics { contentDescription = "Tìm bài hát hoặc nghệ sĩ" },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                        keyboardActions = KeyboardActions(onSearch = { submitted=query.trim(); focus.clearFocus() }),
                         singleLine=true,textStyle=TextStyle(color=Color.White,fontSize=16.sp),
                         cursorBrush=SolidColor(mint),decorationBox={ field ->
                             Box {
@@ -230,17 +234,36 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
                                 field()
                             }
                         })
-                    if(query.isNotEmpty()) IconButton(onClick={query=""}) {
+                    if(query.isNotEmpty()) IconButton(onClick={query=""; submitted=""}) {
                         Icon(Icons.Rounded.Close,"Xóa tìm kiếm",tint=faded)
+                    }
+                    IconButton(onClick={ submitted=query.trim(); focus.clearFocus() }) {
+                        Icon(Icons.Rounded.ArrowForward,"Tìm kiếm",tint=mint)
                     }
                 }
             }
         }
-        if (tab == 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!online, { online = false }, { Text("Trên máy") })
-            FilterChip(online, { online = true }, { Text("Trực tuyến") })
+        if (tab == 1) Row(Modifier.fillMaxWidth().horizontalScroll(chipScroll).selectableGroup()
+            .padding(vertical=5.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+            sources.forEach { source ->
+                val active = source == service
+                Box(Modifier.heightIn(min=48.dp).selectable(active,role=Role.Tab) {
+                    service=source
+                    submitted=query.trim()
+                    focus.clearFocus()
+                },contentAlignment=Alignment.Center) {
+                    Text(source,Modifier.clip(CircleShape)
+                        .background(if(active) mint else Color.White.copy(alpha=.08f))
+                        .border(1.dp,if(active) mint else Color.White.copy(alpha=.13f),CircleShape)
+                        .padding(horizontal=15.dp,vertical=9.dp),
+                        color=if(active) Color(0xFF10262B) else Color.White,
+                        fontWeight=FontWeight.SemiBold,fontSize=13.sp,maxLines=1)
+                }
+            }
         }
-        if (tab == 1 && online) Online(query, Modifier.weight(1f), engine, ui, onExpand) else {
+        if (showingService) key(service) {
+            ServicePanel(service,submitted,Modifier.weight(1f),engine)
+        } else if (tab == 1 && service=="Archive") Online(query, Modifier.weight(1f), engine, ui, onExpand) else {
         if (loading) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp)
                 .semantics { contentDescription = "Đang tải thư viện" }, color = mint)
@@ -295,7 +318,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
             }
         }
         }
-        ui.current?.let { song ->
+        if(!showingService) ui.current?.let { song ->
             Glass(Modifier.fillMaxWidth(),24.dp) {
                 Row(Modifier.fillMaxWidth().clickable(onClick=onExpand).padding(9.dp),
                     verticalAlignment=Alignment.CenterVertically) {

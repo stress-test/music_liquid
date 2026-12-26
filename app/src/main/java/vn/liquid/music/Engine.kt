@@ -325,6 +325,23 @@ class Engine(application: Application) : AndroidViewModel(application) {
         sync()
     }
 
+    fun pauseForWeb() {
+        val player = controller
+        if (player == null) {
+            // Supersede any pending play command, preserving the paused queue on reconnect.
+            pending = {
+                controller?.let { connected ->
+                    connected.pause()
+                    if (connected.mediaItemCount == 0) restoreOnline(connected)
+                    appendMissing(connected)
+                }
+            }
+            return
+        }
+        player.pause()
+        sync()
+    }
+
     fun toggle() {
         val player = controller
         if (player == null || player.mediaItemCount == 0) {
