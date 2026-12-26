@@ -15,7 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+private const val LOCAL_SOURCE = "Trên máy"
 private val marks = Regex("\\p{M}+")
 private val spaces = Regex("\\s+")
 
@@ -55,9 +56,9 @@ private val faded = Color.White.copy(alpha = .74f)
     Box(Modifier.size(edge).clip(RoundedCornerShape(13.dp))
         .background(Brush.linearGradient(listOf(Color(0xFF6555AB),Color(0xFF254757)))),
         contentAlignment = Alignment.Center) {
-        val bitmap = song.art
-        if (bitmap != null) Image(bitmap.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale = ContentScale.Crop)
-        else Icon(Icons.Rounded.MusicNote,null,tint = mint)
+        CoverArt(song,Modifier.fillMaxSize()) {
+            Icon(Icons.Rounded.MusicNote,null,tint = mint)
+        }
     }
 }
 
@@ -167,7 +168,10 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         if (pending.isNotEmpty()) pending = pending - ui.tracks.map { it.id }.toSet()
     }
     val add: () -> Unit = { picker.launch(arrayOf("audio/*")) }
-    var online by rememberSaveable { mutableStateOf(true) }
+    val sources = listOf("Audius", "SoundCloud", "Archive", LOCAL_SOURCE)
+    var service by rememberSaveable { mutableStateOf("Audius") }
+    val onlineStates = rememberSaveableStateHolder()
+    val chipScroll = rememberScrollState()
     val focus = LocalFocusManager.current
     val homeState = rememberLazyListState()
     val searchState = rememberLazyListState()
@@ -177,17 +181,18 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         2 -> libraryState
         else -> homeState
     }
-    val localSearch = tab == 1 && !online
+    val localSearch = tab == 1 && service == LOCAL_SOURCE
     val tracks = ui.tracks
     val entries by key(tracks) {
         produceState<List<LibraryEntry>?>(if (tracks.isEmpty()) emptyList() else null) {
             value = withContext(Dispatchers.Default) { tracks.map { LibraryEntry(it) } }
         }
     }
-    val needsIndex = tab == 2 || (localSearch && query.isNotBlank())
+    val filterLocal = localSearch && query.isNotBlank()
+    val needsIndex = tab == 2 || filterLocal
     val loading = pending.isNotEmpty() || (needsIndex && entries == null)
     val songs = when {
-        localSearch && query.isNotBlank() -> remember(entries, query) {
+        filterLocal -> remember(entries, query) {
             val terms = searchKey(query).split(spaces).filter { it.isNotEmpty() }
             entries.orEmpty().filter { entry ->
                 terms.all { it in entry.title || it in entry.artist }
@@ -234,14 +239,39 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
                     if(query.isNotEmpty()) IconButton(onClick={query=""}) {
                         Icon(Icons.Rounded.Close,"Xóa tìm kiếm",tint=faded)
                     }
+                    IconButton(onClick={ focus.clearFocus() }) {
+                        Icon(Icons.Rounded.ArrowForward,"Tìm kiếm",tint=mint)
+                    }
                 }
             }
         }
-        if (tab == 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!online, { online = false }, { Text("Trên máy") })
-            FilterChip(online, { online = true }, { Text("Trực tuyến") })
+        if (tab == 1) Row(Modifier.fillMaxWidth().horizontalScroll(chipScroll).selectableGroup()
+            .padding(vertical=5.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+            sources.forEach { source ->
+                val active = source == service
+                Box(Modifier.heightIn(min=48.dp).selectable(active,role=Role.Tab) {
+                    service=source
+                    focus.clearFocus()
+                },contentAlignment=Alignment.Center) {
+                    Text(source,Modifier.clip(CircleShape)
+                        .background(if(active) mint else Color.White.copy(alpha=.08f))
+                        .border(1.dp,if(active) mint else Color.White.copy(alpha=.13f),CircleShape)
+                        .padding(horizontal=15.dp,vertical=9.dp),
+                        color=if(active) Color(0xFF10262B) else Color.White,
+                        fontWeight=FontWeight.SemiBold,fontSize=13.sp,maxLines=1)
+                }
+            }
         }
-        if (tab == 1 && online) Online(query, Modifier.weight(1f), engine, ui, onExpand) else {
+        if (tab == 1 && !localSearch) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                onlineStates.SaveableStateProvider(service) {
+                    val panel: @Composable () -> Unit = {
+                        Online(service, query, Modifier.fillMaxSize(), engine, ui, onExpand)
+                    }
+                    if (service == "SoundCloud") SoundCloudGate(engine) { panel() } else panel()
+                }
+            }
+        } else {
         if (loading) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp)
                 .semantics { contentDescription = "Đang tải thư viện" }, color = mint)
@@ -257,6 +287,14 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
                             current == null -> engine.play(featured)
                             else -> engine.toggle()
                         }
+                    }
+                }
+                if(tab==0 && songs.isEmpty()) item {
+                    TextButton(onClick={ service="Audius"; query=""; tab=1 },
+                        modifier=Modifier.fillMaxWidth().padding(top=10.dp)) {
+                        Icon(Icons.Rounded.Explore,null,tint=mint)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Khám phá nhạc trực tuyến",color=mint)
                     }
                 }
                 item {
@@ -298,6 +336,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         }
         ui.current?.let { song ->
             Glass(Modifier.fillMaxWidth(),24.dp) {
+                Column {
                 Row(Modifier.fillMaxWidth().clickable(onClick=onExpand).padding(9.dp),
                     verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.playerBounds(song.id, true)) { Sleeve(song,46.dp) }
@@ -307,6 +346,13 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
                             if(ui.playing) "Tạm dừng" else "Phát",Modifier.size(30.dp),tint=mint)
                     }
                     IconButton(onClick={engine.next()}) { Icon(Icons.Rounded.SkipNext,"Bài tiếp",tint=Color.White) }
+                }
+                val fraction = if(ui.duration>0L) (ui.position.toFloat()/ui.duration).coerceIn(0f,1f) else 0f
+                Box(Modifier.fillMaxWidth().padding(horizontal=16.dp).height(3.dp)
+                    .clip(CircleShape).background(Color.White.copy(.16f))) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(mint))
+                }
+                Spacer(Modifier.height(5.dp))
                 }
             }
             Spacer(Modifier.height(8.dp))
