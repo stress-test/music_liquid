@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
 
 @Composable
-fun Online(query:String, modifier:Modifier, engine:Engine, ui:MusicUi, onExpand:()->Unit) {
+fun Online(query:String, modifier:Modifier, engine:Engine, ui:MusicUi, onExpand:()->Unit, dockInset:Dp = 0.dp) {
     val term = query.trim()
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val accent = Color(0xFFB1FCE3)
@@ -67,7 +67,7 @@ fun Online(query:String, modifier:Modifier, engine:Engine, ui:MusicUi, onExpand:
                 }
             }
         } else key(term,attempt) {
-            LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=12.dp)) {
+            LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=dockInset + 12.dp)) {
                 itemsIndexed(songs) { index,song ->
                     val active = song.id==ui.current?.id
                     val hue = (index*47f+160f)%360f
