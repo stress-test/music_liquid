@@ -1,0 +1,263 @@
+package vn.liquid.music
+
+import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.lifecycle.AndroidViewModel
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.util.concurrent.Executor
+
+data class Track(val id: String, val title: String, val artist: String, val art: Bitmap?)
+
+data class MusicUi(
+    val tracks: List<Track> = emptyList(),
+    val current: Track? = null,
+    val playing: Boolean = false,
+    val position: Long = 0,
+    val duration: Long = 0,
+    val shuffle: Boolean = false,
+    val repeat: Boolean = false
+)
+
+class PlaybackService : MediaSessionService() {
+    private var session: MediaSession? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val player = ExoPlayer.Builder(this)
+            .setAudioAttributes(AudioAttributes.DEFAULT, true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+        session = MediaSession.Builder(this, player).build()
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    override fun onDestroy() {
+        session?.run {
+            player.release()
+            release()
+        }
+        session = null
+        super.onDestroy()
+    }
+}
+
+class Engine(application: Application) : AndroidViewModel(application) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val resolver = application.contentResolver
+    private val prefs = application.getSharedPreferences("music_library", 0)
+    private val mutable = MutableStateFlow(MusicUi())
+    val ui: StateFlow<MusicUi> = mutable
+    private val imports = Mutex()
+    private val connection = MediaController.Builder(
+        application,
+        androidx.media3.session.SessionToken(application, ComponentName(application, PlaybackService::class.java))
+    ).buildAsync()
+    private var controller: MediaController? = null
+    private var pending: Track? = null
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) = sync()
+    }
+
+    init {
+        connection.addListener({
+            scope.launch {
+                val player = runCatching { connection.get() }.getOrNull() ?: return@launch
+                controller = player
+                player.addListener(listener)
+                if (player.mediaItemCount > 0) appendMissing(player)
+                pending?.let { play(it) }
+                sync()
+                while (isActive) {
+                    delay(250)
+                    if (player.isPlaying) sync()
+                }
+            }
+        }, Executor { it.run() })
+        scope.launch {
+            imports.withLock {
+                val saved = withContext(Dispatchers.IO) {
+                    val ids = runCatching { JSONArray(prefs.getString("ids", "[]") ?: "[]") }
+                        .getOrDefault(JSONArray())
+                    List(ids.length()) { Uri.parse(ids.optString(it)) }
+                }
+                load(saved, false)
+            }
+        }
+    }
+
+    fun importFiles(uris: List<Uri>) {
+        scope.launch { imports.withLock { load(uris, true) } }
+    }
+
+    private suspend fun load(uris: List<Uri>, persist: Boolean) {
+        val old = ui.value.tracks
+        val known = old.mapTo(hashSetOf()) { it.id }
+        val additions = withContext(Dispatchers.IO) {
+            var coverBudget = 64 - old.count { it.art != null }
+            uris.distinct().mapNotNull { uri ->
+                if (uri.scheme != "content" || uri.toString() in known) return@mapNotNull null
+                if (persist) runCatching {
+                    resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                readTrack(uri, coverBudget > 0)?.also { if (it.art != null) coverBudget-- }
+            }
+        }
+        if (additions.isEmpty()) return
+        val all = old + additions
+        mutable.value = ui.value.copy(tracks = all, current = ui.value.current ?: all.first())
+        if (persist) prefs.edit().putString("ids", JSONArray(all.map { it.id }).toString()).apply()
+        controller?.let { if (it.mediaItemCount > 0) appendMissing(it) }
+        sync()
+    }
+
+    private fun readTrack(uri: Uri, withArt: Boolean): Track? = runCatching {
+        val reader = MediaMetadataRetriever()
+        try {
+            reader.setDataSource(getApplication<Application>(), uri)
+            val title = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                ?.takeIf { it.isNotBlank() } ?: runCatching {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(0)?.substringBeforeLast('.') else null
+                }
+            }.getOrNull() ?: "Không có tiêu đề"
+            val artist = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                ?.takeIf { it.isNotBlank() } ?: "Chưa rõ nghệ sĩ"
+            val art = if (withArt) runCatching { reader.embeddedPicture?.let(::thumbnail) }.getOrNull() else null
+            Track(uri.toString(), title, artist, art)
+        } finally {
+            reader.release()
+        }
+    }.getOrNull()
+
+    private fun thumbnail(bytes: ByteArray): Bitmap? {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+        opts.inJustDecodeBounds = false
+        opts.inSampleSize = 1
+        while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > 320) opts.inSampleSize *= 2
+        opts.inPreferredConfig = Bitmap.Config.RGB_565
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+
+    private fun appendMissing(player: Player) {
+        val existing = (0 until player.mediaItemCount).mapTo(hashSetOf()) { player.getMediaItemAt(it).mediaId }
+        val items = ui.value.tracks.filterNot { it.id in existing }.map {
+            MediaItem.Builder().setMediaId(it.id).setUri(it.id)
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(it.title).setArtist(it.artist).build())
+                .build()
+        }
+        if (items.isNotEmpty()) player.addMediaItems(items)
+    }
+
+    private fun sync() {
+        val p = controller ?: return
+        val state = ui.value
+        val id = p.currentMediaItem?.mediaId
+        mutable.value = state.copy(
+            current = state.current?.takeIf { it.id == id } ?: state.tracks.find { it.id == id }
+                ?: state.current,
+            playing = p.isPlaying,
+            position = p.currentPosition.coerceAtLeast(0L),
+            duration = p.duration.takeUnless { it == C.TIME_UNSET }?.coerceAtLeast(0L) ?: 0L,
+            shuffle = p.shuffleModeEnabled,
+            repeat = p.repeatMode != Player.REPEAT_MODE_OFF
+        )
+    }
+
+    fun play(track: Track) {
+        val player = controller ?: run { pending = track; return }
+        pending = null
+        appendMissing(player)
+        val index = (0 until player.mediaItemCount).firstOrNull {
+            player.getMediaItemAt(it).mediaId == track.id
+        } ?: return
+        player.seekToDefaultPosition(index)
+        player.prepare()
+        player.play()
+        sync()
+    }
+
+    fun toggle() {
+        val player = controller
+        if (player == null || player.mediaItemCount == 0) {
+            ui.value.current?.let(::play)
+            return
+        }
+        if (player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playerError == null) {
+            player.pause()
+        } else {
+            if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            player.play()
+        }
+        sync()
+    }
+
+    fun previous() = skip(-1)
+    fun next() = skip(1)
+
+    private fun skip(direction: Int) {
+        val player = controller ?: return
+        appendMissing(player)
+        val count = player.mediaItemCount
+        if (count == 0) return
+        val index = if (direction > 0) player.nextMediaItemIndex else player.previousMediaItemIndex
+        player.seekToDefaultPosition(if (index != C.INDEX_UNSET) index else if (direction > 0) 0 else count - 1)
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+        player.play()
+        sync()
+    }
+
+    fun seek(ms: Long) {
+        controller?.seekTo(ms.coerceIn(0L, ui.value.duration))
+        sync()
+    }
+
+    fun toggleShuffle() {
+        val player = controller ?: return
+        player.shuffleModeEnabled = !player.shuffleModeEnabled
+        sync()
+    }
+
+    fun toggleRepeat() {
+        val player = controller ?: return
+        player.repeatMode = if (ui.value.repeat) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+        sync()
+    }
+
+    override fun onCleared() {
+        scope.cancel()
+        controller?.removeListener(listener)
+        MediaController.releaseFuture(connection)
+        super.onCleared()
+    }
+}
