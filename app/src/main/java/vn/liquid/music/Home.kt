@@ -177,31 +177,32 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         2 -> libraryState
         else -> homeState
     }
+    val localSearch = tab == 1 && !online
     val tracks = ui.tracks
     val entries by key(tracks) {
         produceState<List<LibraryEntry>?>(if (tracks.isEmpty()) emptyList() else null) {
             value = withContext(Dispatchers.Default) { tracks.map { LibraryEntry(it) } }
         }
     }
-    val index = entries.orEmpty()
-    val loading = pending.isNotEmpty() || (tab != 0 && entries == null)
-    val songs = when (tab) {
-        1 -> remember(index, query) {
+    val needsIndex = tab == 2 || (localSearch && query.isNotBlank())
+    val loading = pending.isNotEmpty() || (needsIndex && entries == null)
+    val songs = when {
+        localSearch && query.isNotBlank() -> remember(entries, query) {
             val terms = searchKey(query).split(spaces).filter { it.isNotEmpty() }
-            index.filter { entry ->
+            entries.orEmpty().filter { entry ->
                 terms.all { it in entry.title || it in entry.artist }
             }.map { it.song }
         }
-        2 -> remember(index) {
-            index.sortedWith(compareBy<LibraryEntry> { it.title }.thenBy { it.artist })
+        tab == 2 -> remember(entries) {
+            entries.orEmpty().sortedWith(compareBy<LibraryEntry> { it.title }.thenBy { it.artist })
                 .map { it.song }
         }
-        else -> ui.tracks
+        else -> tracks
     }
-    // Reset only when editing the search, not when switching tabs or restoring state.
-    var previousQuery by remember { mutableStateOf(query) }
-    LaunchedEffect(query) {
-        if (previousQuery != query) {
+    // Apply edits from Online only once the local list is attached again.
+    var previousQuery by rememberSaveable { mutableStateOf(query) }
+    LaunchedEffect(localSearch, query) {
+        if (localSearch && previousQuery != query) {
             searchState.scrollToItem(0)
             previousQuery = query
         }
