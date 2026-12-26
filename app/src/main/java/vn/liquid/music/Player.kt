@@ -186,6 +186,9 @@ private fun RecordSleeve(track: Track?, playing: Boolean, side: Dp) {
 private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
     val track = ui.current
     val duration = ui.duration.coerceAtLeast(0L)
+    val online = track?.id?.startsWith("https://") == true
+    val failure = ui.error?.takeIf { online }
+    val loading = online && ui.buffering && failure == null
     Column(modifier.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(track?.title ?: "Chưa chọn bài hát", Modifier.fillMaxWidth().playerBounds(track?.id, false), color = pearl,
             fontWeight = FontWeight.Bold, fontSize = 25.sp, lineHeight = 30.sp,
@@ -194,16 +197,43 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
         Text(track?.artist.orEmpty(), Modifier.fillMaxWidth(), color = pearl.copy(alpha = .75f),
             fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(10.dp))
+        if (online) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 32.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.background(sea.copy(alpha = .14f), CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (loading) CircularProgressIndicator(Modifier.size(12.dp), color = sea, strokeWidth = 2.dp)
+                    else Box(Modifier.size(6.dp).background(sea, CircleShape))
+                    Text(if (loading) "Đang tải…" else "Trực tuyến", color = sea,
+                        fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                }
+                if (failure != null) {
+                    Text(failure, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                        color = Color(0xFFFFCDC8), fontSize = 12.sp, lineHeight = 16.sp,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { engine.toggle() }) { Text("Thử lại", color = pearl) }
+                }
+            }
+        }
         // A gesture started on the outgoing song must not seek the next one.
-        key(track?.id, duration > 0L) {
+        key(track?.id, duration > 0L, failure != null) {
             var preview by remember { mutableStateOf<Float?>(null) }
-            val canSeek = track != null && duration > 0L
-            val position = ui.position.coerceIn(0L, duration)
+            val canSeek = track != null && duration > 0L && failure == null
+            val position = if (online && duration == 0L) ui.position.coerceAtLeast(0L) else ui.position.coerceIn(0L, duration)
             fun target(fraction: Float) = (fraction.toDouble() * duration).toLong().coerceIn(0L, duration)
             val elapsed = preview?.let { target(it) } ?: position
             val elapsedText = clockLabel(elapsed)
             val totalText = if (canSeek) clockLabel(duration) else "–:–"
-            Slider(
+            if (online && !canSeek) {
+                Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = sea,
+                        trackColor = pearl.copy(alpha = .14f))
+                    else Box(Modifier.fillMaxWidth().height(3.dp).background(pearl.copy(alpha = .2f), CircleShape))
+                }
+            } else Slider(
                 thumb = {
                     Box(Modifier.size(22.dp).shadow(5.dp, CircleShape).background(pearl, CircleShape)
                         .border(2.dp, sea, CircleShape))
@@ -256,11 +286,9 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
                         IconButton(onClick = { engine.toggle() }, enabled = track != null,
                             interactionSource = press,
                             modifier = Modifier.size(62.dp).scale(scale).shadow(7.dp, CircleShape)
-                                .background(Brush.linearGradient(listOf(Color.White, Color(0xFFE4F5FF),
-                                    Color(0xFF9DDFD6))), CircleShape)
-                                .border(1.dp, Color.White.copy(.82f), CircleShape)) {
-                            Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                if (ui.playing) "Tạm dừng" else "Phát", Modifier.size(36.dp),
+                                .background(Brush.linearGradient(listOf(Color.White, Color(0xFFE4F5FF), Color(0xFF9DDFD6))), CircleShape).border(1.dp, Color.White.copy(.82f), CircleShape)) {
+                            Icon(if (failure != null) Icons.Rounded.Refresh else if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                if (failure != null) "Thử lại" else if (ui.playing) "Tạm dừng" else "Phát", Modifier.size(36.dp),
                                 tint = Color(0xFF131828))
                         }
                         IconButton(onClick = { engine.next() }, enabled = track != null) {

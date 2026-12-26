@@ -167,7 +167,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         if (pending.isNotEmpty()) pending = pending - ui.tracks.map { it.id }.toSet()
     }
     val add: () -> Unit = { picker.launch(arrayOf("audio/*")) }
-    var online by rememberSaveable { mutableStateOf(false) }
+    var online by rememberSaveable { mutableStateOf(true) }
     val focus = LocalFocusManager.current
     val homeState = rememberLazyListState()
     val searchState = rememberLazyListState()
@@ -240,7 +240,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
             FilterChip(!online, { online = false }, { Text("Trên máy") })
             FilterChip(online, { online = true }, { Text("Trực tuyến") })
         }
-        if (tab == 1 && online) Online(query, Modifier.weight(1f)) else {
+        if (tab == 1 && online) Online(query, Modifier.weight(1f), engine, ui, onExpand) else {
         if (loading) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp)
                 .semantics { contentDescription = "Đang tải thư viện" }, color = mint)
