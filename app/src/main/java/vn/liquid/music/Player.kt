@@ -235,8 +235,15 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
                 }
             } else Slider(
                 thumb = {
-                    Box(Modifier.size(22.dp).shadow(5.dp, CircleShape).background(pearl, CircleShape)
-                        .border(2.dp, sea, CircleShape))
+                    val lift by animateFloatAsState(if (preview != null) 1f else 0f,
+                        tween(145), label = "seek lens")
+                    Box(Modifier.size(22.dp).graphicsLayer {
+                        scaleX = 1f + .55f * lift
+                        scaleY = 1f + .24f * lift
+                        translationY = -3.dp.toPx() * lift
+                    }.shadow(5.dp, CircleShape)
+                        .background(Brush.linearGradient(listOf(Color.White, pearl, sea)), CircleShape)
+                        .border(1.dp, Color.White.copy(.85f), CircleShape))
                 },
                 value = preview ?: (position.toFloat() / duration.coerceAtLeast(1L)),
                 onValueChange = { preview = it },
