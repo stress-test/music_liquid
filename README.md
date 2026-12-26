@@ -1,26 +1,35 @@
-# Liquid · Android
+# Liquid Native · 0.6.0-test
 
-Ứng dụng nghe nhạc Android bằng Kotlin, Jetpack Compose và Media3. Phiên bản thử nghiệm 0.1.0 phát các tệp âm thanh do bạn chọn trên thiết bị.
+Ứng dụng Android dùng Kotlin, Jetpack Compose và Media3. Tìm kiếm, hàng đợi, thanh phát nhỏ và màn hình phát đều nằm trong Liquid. Bản này đã bỏ WebView.
 
-## Cài bản thử nghiệm
+## Nghe thử
 
-Mở [Android APK](https://github.com/stress-test/music_liquid/actions/workflows/android.yml), chọn lần build thành công mới nhất rồi tải **Luma-Android** trong phần Artifacts. Giải nén và mở app-debug.apk trên Android 8 trở lên. Bản debug của các lần chạy độc lập có thể dùng chữ ký khác nhau.
+Tải artifact **Luma-Android** tại [Android APK](https://github.com/stress-test/music_liquid/actions/workflows/android.yml), giải nén và cài app-debug.apk trên Android 8 trở lên. Gói thử nghiệm `vn.liquid.music.nativepreview` cài song song với Liquid 0.5 và có thư viện riêng. Khóa ký debug có thể thay đổi giữa các lần build.
 
-Chạm **Thêm nhạc**, chọn một hoặc nhiều tệp, rồi mở thanh phát nhỏ để xem ảnh bìa và điều khiển. Tìm kiếm lọc theo tên bài hát hoặc nghệ sĩ trong thư viện cục bộ.
+1. Vào **Tìm kiếm** và chọn **Audius**. Khi ô tìm kiếm trống, Liquid đề xuất kết quả cho “Nhạc Việt”. Nhập tên bài hoặc nghệ sĩ để thay đổi danh sách.
+2. Chạm vào một bài để phát. Nút hàng đợi ở góc trên bên phải mở danh sách. Kéo xuống để thu nhỏ, chạm thanh phát để quay lại.
+3. Dùng **Archive** để thử các bản thu gắn CC0 hoặc **Trên máy** để nghe tệp đã chọn qua nút **+**.
 
-## Hiệu ứng kính
+| Nguồn | Điều kiện |
+| --- | --- |
+| [Audius](https://docs.audius.co/api/) | Chỉ hiện kết quả công khai khi API báo có quyền phát. Có thể bị giới hạn theo mạng, lượt gọi và quyền của bản thu. |
+| [SoundCloud](https://developers.soundcloud.com/docs/api/guide.html) | Tích hợp thử nghiệm qua API chính thức, chỉ dành cho ứng dụng có quyền. Nhập access token OAuth còn hiệu lực vào trường trong app. Không nhập mật khẩu, Client Secret hay refresh token. Không gửi mã qua chat hoặc commit vào kho. |
+| Internet Archive | Danh mục Chopin ban đầu dùng [metadata Musopen](https://archive.org/metadata/musopen-chopin). APK chỉ chứa danh mục, cần mạng để nghe. |
+| Trên máy | Android cấp quyền cho các tệp được chọn qua trình chọn tài liệu. |
 
-Trên Android 13 trở lên, shader AGSL lấy mẫu nền màu theo vị trí từng nút, bẻ cong nền gần viền và tách nhẹ các kênh màu. Màu nền chuyển theo bìa nhạc. Các máy cũ dùng lớp chuyển sắc bán trong suốt. Hiệu ứng chỉ áp dụng cho nền của Liquid.
+SoundCloud chỉ giữ mã truy cập trong bộ nhớ tiến trình. Chọn **Xóa mã** để xóa phiên cục bộ và dừng hàng đợi của nguồn này. Hết hạn cần cấp mã mới. Bản thử chưa có máy chủ OAuth để đăng nhập và tự làm mới. Không đưa bí mật ứng dụng vào APK. Trình phát chỉ nhận bài công khai có quyền phát đầy đủ và dùng AAC HLS. Liên kết ghi nguồn là tùy chọn.
 
-## Phát triển
+YouTube Music và Spotify chưa có trong bản này. Liquid không tách âm thanh từ video hoặc dùng dịch vụ web để giả lập trình phát riêng.
 
-Dùng JDK 17, Android SDK 35 và Gradle 8.9. Chạy `gradle assembleDebug` từ thư mục gốc. APK xuất hiện trong `app/build/outputs/apk/debug/`.
+## Mã nguồn và kiểm tra
 
-| Phạm vi | Tệp chính | Kiểm tra trên thiết bị |
-| --- | --- | --- |
-| Điều phối và kết xuất | MainActivity.kt | Viền kính ở chế độ dọc và ngang, chuyển màn hình, nút quay lại |
-| AI 1 · Thư viện | Home.kt | Thư viện trống, nhập nhiều bài, tên dài, tìm kiếm |
-| AI 2 · Trình phát | Player.kt | Tua, chuyển bìa, bài không có ảnh, thu nhỏ |
-| AI 3 · Âm thanh | Engine.kt | Phát khi khóa màn hình, rút tai nghe, trộn, lặp, mở lại ứng dụng |
+Dùng JDK 17, Android SDK 35 và Gradle 8.9. Chạy `gradle testDebugUnitTest assembleDebug`. Tệp cài đặt nằm ở `app/build/outputs/apk/debug/app-debug.apk`.
 
-[Aeri / ytm-rs](https://github.com/grapedjuice/ytm-rs) là dự án desktop tham khảo cho cách tổ chức hàng đợi và trình phát. Bản Android này viết mới, chưa tích hợp YouTube Music, lời bài hát đồng bộ hoặc cửa sổ nổi ngoài ứng dụng.
+- **Home.kt và Online.kt** quản lý chọn nguồn, trạng thái tải, danh sách kết quả và mini player.
+- **Providers.kt và NativeArt.kt** lọc quyền phát, tải ảnh và phân giải nguồn được phép. Các đề xuất Audius và Archive được lưu tạm trong bộ nhớ tối đa 90 giây.
+- **Engine.kt và Player.kt** đồng bộ hàng đợi, tua, phát nền và chuyển bài với Media3.
+- **MainActivity.kt** tạo viền kính bằng AGSL trên Android 13 trở lên và chuyển sắc dự phòng cho máy cũ.
+
+Thiết kế Android được viết riêng sau khi đối chiếu [Aeri / ytm-rs](https://github.com/grapedjuice/ytm-rs), nhất là cách trình bày kết quả trong `src/ui/pages.rs`, cách thay hàng đợi trong `src/ui/queue.rs` và cách giữ trạng thái phát trong `src/ui/playback.rs`. Không đóng gói mã chạy desktop của Aeri.
+
+Có thể chạy [kiểm tra trên máy ảo Android 14](https://github.com/stress-test/music_liquid/actions/workflows/native-check.yml) với ID lần build APK. Dùng tệp WAV im lặng để thử luồng điều khiển. Cần kiểm tra riêng quyền phát của dịch vụ và hiệu năng trên thiết bị thật.

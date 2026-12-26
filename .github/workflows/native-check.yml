@@ -44,10 +44,22 @@ jobs:
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           image='system-images;android-34;default;x86_64'
           sdkmanager --install emulator "$image" >/dev/null
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -f -n liquid -k "$image" --device pixel_5
-          emulator -avd liquid -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -no-metrics >/tmp/emulator.log 2>&1 &
+          avdmanager list avd
+          if [ ! -f "$ANDROID_AVD_HOME/liquid.ini" ]; then
+            ini=$(find "$HOME" /tmp -name liquid.ini -print -quit 2>/dev/null || true)
+            test -n "$ini"
+            export ANDROID_AVD_HOME="$(dirname "$ini")"
+          fi
+          emulator -list-avds
+          emulator -avd liquid -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -no-metrics >/tmp/emulator.log 2>&1 &
           trap 'tail -20 /tmp/emulator.log; adb emu kill || true' EXIT
-          timeout 210 adb wait-for-device
+          pid=$!
+          sleep 6
+          kill -0 "$pid"
+          timeout 100 adb wait-for-device
           timeout 210 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
           adb shell input keyevent 82
           adb shell wm size 900x1950

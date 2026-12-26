@@ -19,10 +19,11 @@ def find(label, wait=25):
             time.sleep(1)
             continue
         for node in tree.iter("node"):
-            if label in [node.get("text"),node.get("content-desc")] or label in node.get("text","").split("\n"):
+            if any(label in node.get(attr,"").split("\n") for attr in ("text", "content-desc")):
                 return [int(i) for i in re.findall(r"\d+",node.get("bounds"))]
         time.sleep(1)
     picture("problem")
+    (out/"last.xml").write_text(shell("cat","/sdcard/liquid.xml"))
     raise AssertionError(label)
 def tap(label):
     x,y,r,b=find(label)
