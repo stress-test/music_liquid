@@ -10,7 +10,15 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.util.LruCache
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.LongState
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.lifecycle.AndroidViewModel
+import kotlinx.coroutines.ensureActive
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -35,19 +43,61 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.util.concurrent.Executor
 
-data class Track(val id: String, val title: String, val artist: String, val art: Bitmap?)
+data class Track(
+    val id: String, val title: String, val artist: String,
+    private val initialArt: Bitmap?,
+    private val covers: Covers? = null
+) {
+    val art: Bitmap?
+        @Composable get() {
+            val source = covers ?: return initialArt
+            // A reused row must never inherit a pending or completed image for another URI.
+            val image = remember(id, source) { mutableStateOf(source.cached(id)) }
+            LaunchedEffect(id, source) {
+                if (image.value == null) image.value = source.load(id)
+            }
+            return image.value
+        }
+}
+
+class Covers(private val decode: (Uri) -> Bitmap?) {
+    private val cache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+    private val missing = LruCache<String, Boolean>(512)
+    private val decoding = Mutex()
+
+    fun cached(id: String): Bitmap? = cache.get(id)
+
+    suspend fun load(id: String): Bitmap? = withContext(Dispatchers.IO) {
+        decoding.withLock {
+            ensureActive()
+            cached(id)?.let { return@withLock it }
+            if (missing.get(id) == true) return@withLock null
+            val bitmap = decode(Uri.parse(id))
+            if (bitmap == null) missing.put(id, true) else cache.put(id, bitmap)
+            bitmap
+        }
+    }
+}
+
+data class ImportProgress(val done: Int = 0, val total: Int = 0, val failed: Int = 0) {
+    val active get() = done < total
+}
 
 data class MusicUi(
     val tracks: List<Track> = emptyList(),
     val current: Track? = null,
     val playing: Boolean = false,
-    val position: Long = 0,
+    private val clock: LongState = mutableLongStateOf(0L),
     val duration: Long = 0,
     val shuffle: Boolean = false,
     val repeat: Boolean = false,
     val buffering: Boolean = false,
     val error: String? = null
-)
+) {
+    val position: Long get() = clock.longValue
+}
 
 private const val ONLINE = "https://archive.org/download/"
 private fun Track.item() = MediaItem.Builder().setMediaId(id).setUri(id)
@@ -131,7 +181,11 @@ class Engine(application: Application) : AndroidViewModel(application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val resolver = application.contentResolver
     private val prefs = application.getSharedPreferences(LIBRARY, 0)
-    private val mutable = MutableStateFlow(MusicUi())
+    private val clock = mutableLongStateOf(0L)
+    private val covers = Covers(::readCover)
+    private val progress = MutableStateFlow(ImportProgress())
+    val importProgress: StateFlow<ImportProgress> = progress
+    private val mutable = MutableStateFlow(MusicUi(clock = clock))
     val ui: StateFlow<MusicUi> = mutable
     private val imports = Mutex()
     private val connection = MediaController.Builder(
@@ -160,7 +214,7 @@ class Engine(application: Application) : AndroidViewModel(application) {
                 sync()
                 while (isActive) {
                     delay(250)
-                    if (player.isPlaying) sync()
+                    if (player.isPlaying) clock.longValue = player.currentPosition.coerceAtLeast(0L)
                 }
             }
         }, Executor { it.run() })
@@ -184,13 +238,18 @@ class Engine(application: Application) : AndroidViewModel(application) {
         val old = ui.value.tracks
         val known = old.mapTo(hashSetOf()) { it.id }
         val additions = withContext(Dispatchers.IO) {
-            var coverBudget = 64 - old.count { it.art != null }
-            uris.distinct().mapNotNull { uri ->
-                if (uri.scheme != "content" || uri.toString() in known) return@mapNotNull null
-                if (persist) runCatching {
+            val files = uris.distinct().filterNot { it.toString() in known }
+            var failed = 0
+            progress.value = ImportProgress(total = files.size)
+            files.mapIndexedNotNull { index, uri ->
+                ensureActive()
+                if (persist && uri.scheme == "content") runCatching {
                     resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                readTrack(uri, coverBudget > 0)?.also { if (it.art != null) coverBudget-- }
+                val track = if (uri.scheme == "content") readTrack(uri) else null
+                if (track == null) failed++
+                progress.value = ImportProgress(index + 1, files.size, failed)
+                track
             }
         }
         if (additions.isEmpty()) return
@@ -201,7 +260,17 @@ class Engine(application: Application) : AndroidViewModel(application) {
         sync()
     }
 
-    private fun readTrack(uri: Uri, withArt: Boolean): Track? = runCatching {
+    private fun readCover(uri: Uri): Bitmap? = runCatching {
+        val reader = MediaMetadataRetriever()
+        try {
+            reader.setDataSource(getApplication<Application>(), uri)
+            reader.embeddedPicture?.let(::thumbnail)
+        } finally {
+            reader.release()
+        }
+    }.getOrNull()
+
+    private fun readTrack(uri: Uri): Track? = runCatching {
         val reader = MediaMetadataRetriever()
         try {
             reader.setDataSource(getApplication<Application>(), uri)
@@ -213,8 +282,7 @@ class Engine(application: Application) : AndroidViewModel(application) {
             }.getOrNull() ?: "Không có tiêu đề"
             val artist = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
                 ?.takeIf { it.isNotBlank() } ?: "Chưa rõ nghệ sĩ"
-            val art = if (withArt) runCatching { reader.embeddedPicture?.let(::thumbnail) }.getOrNull() else null
-            Track(uri.toString(), title, artist, art)
+            Track(uri.toString(), title, artist, null, covers)
         } finally {
             reader.release()
         }
@@ -282,6 +350,7 @@ class Engine(application: Application) : AndroidViewModel(application) {
         val p = controller ?: return
         val state = ui.value
         val id = p.currentMediaItem?.mediaId
+        clock.longValue = p.currentPosition.coerceAtLeast(0L)
         mutable.value = state.copy(
             current = state.tracks.find { it.id == id } ?: online.find { it.id == id }
                 ?: state.current?.takeIf { it.id == id } ?: p.currentMediaItem?.track() ?: state.current,
@@ -291,7 +360,6 @@ class Engine(application: Application) : AndroidViewModel(application) {
                 else "Không mở được tệp nhạc. Hãy chọn lại tệp."
             },
             playing = p.isPlaying,
-            position = p.currentPosition.coerceAtLeast(0L),
             duration = p.duration.takeUnless { it == C.TIME_UNSET }?.coerceAtLeast(0L) ?: 0L,
             shuffle = p.shuffleModeEnabled,
             repeat = p.repeatMode != Player.REPEAT_MODE_OFF
