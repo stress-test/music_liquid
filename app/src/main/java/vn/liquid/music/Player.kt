@@ -34,7 +34,7 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.lazy.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,6 +75,8 @@ fun Modifier.playerBounds(id: String?, cover: Boolean): Modifier {
 @Composable
 fun Player(ui: MusicUi, engine: Engine, onCollapse: () -> Unit) {
     val track = ui.current
+    var queueVisible by remember { mutableStateOf(false) }
+    if (queueVisible) PlayerQueue(ui, engine) { queueVisible = false }
     val threshold = with(LocalDensity.current) { 116.dp.toPx() }
     val collapse by rememberUpdatedState(onCollapse)
     val scope = rememberCoroutineScope()
@@ -119,6 +121,9 @@ fun Player(ui: MusicUi, engine: Engine, onCollapse: () -> Unit) {
                 IconButton(onClick = onCollapse, modifier = Modifier.align(Alignment.CenterStart)) {
                     Icon(Icons.Rounded.KeyboardArrowDown, "Thu nhỏ", Modifier.size(32.dp), tint = pearl)
                 }
+                IconButton(onClick = { queueVisible = true }, modifier = Modifier.align(Alignment.CenterEnd)) {
+                    Icon(Icons.Rounded.QueueMusic, "Hàng đợi", tint = pearl)
+                }
                 Text(if (ui.playing) "ĐANG PHÁT" else "TRÌNH PHÁT",
                     color = pearl, fontSize = 12.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
             }
@@ -151,11 +156,7 @@ private fun RecordSleeve(track: Track?, playing: Boolean, side: Dp) {
         .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(.54f),
             Color.Transparent, Color.White.copy(.23f))), corners),
         animationSpec = tween(380), label = "art") { song ->
-        val bitmap = song?.art
-        if (bitmap != null) {
-            Image(remember(bitmap) { bitmap.asImageBitmap() }, "Ảnh bìa",
-                Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        } else {
+        val vinyl: @Composable () -> Unit = {
             val spin = remember { Animatable(0f) }
             LaunchedEffect(playing) {
                 if (playing && android.animation.ValueAnimator.areAnimatorsEnabled()) {
@@ -179,6 +180,45 @@ private fun RecordSleeve(track: Track?, playing: Boolean, side: Dp) {
                 }
             }
         }
+        if (song == null) vinyl() else CoverArt(song, Modifier.fillMaxSize(), vinyl)
+    }
+}
+
+@Composable
+private fun PlayerQueue(ui: MusicUi, engine: Engine, close: () -> Unit) {
+    val queue = ui.queue
+    val list = rememberLazyListState(queue.indexOfFirst { it.id == ui.current?.id }.coerceAtLeast(0))
+    ModalBottomSheet(onDismissRequest = close, containerColor = Color(0xFF161D2C)) {
+        Text("Hàng đợi · ${queue.size}", Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
+            fontWeight = FontWeight.Bold, color = pearl, fontSize = 22.sp)
+        if (queue.isEmpty()) Text("Chưa có bài hát", Modifier.padding(22.dp), color = pearl)
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false), state = list,
+            contentPadding = PaddingValues(12.dp)) {
+            items(queue) { song ->
+                val active = song.id == ui.current?.id
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                    .background(if (active) sea.copy(.12f) else Color.Transparent)
+                    .semantics { selected = active }
+                    .clickable { engine.jumpTo(song); close() }.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(11.dp)).background(pearl.copy(.09f)),
+                        contentAlignment = Alignment.Center) {
+                        key(song.id) {
+                            CoverArt(song, Modifier.fillMaxSize()) {
+                                Icon(Icons.Rounded.MusicNote, null, tint = sea)
+                            }
+                        }
+                    }
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(song.title, color = if (active) sea else pearl, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(song.artist, color = pearl.copy(.68f), fontSize = 13.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (active) Icon(Icons.Rounded.GraphicEq, "Bài hiện tại", tint = sea)
+                }
+            }
+        }
     }
 }
 
@@ -197,7 +237,7 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
         Text(track?.artist.orEmpty(), Modifier.fillMaxWidth(), color = pearl.copy(alpha = .75f),
             fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(10.dp))
-        if (online) {
+        if (online && track != null) {
             Row(Modifier.fillMaxWidth().heightIn(min = 32.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -207,7 +247,7 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (loading) CircularProgressIndicator(Modifier.size(12.dp), color = sea, strokeWidth = 2.dp)
                     else Box(Modifier.size(6.dp).background(sea, CircleShape))
-                    Text(if (loading) "Đang tải…" else "Trực tuyến", color = sea,
+                    Text(if (loading) "Đang tải…" else track.sourceName, color = sea,
                         fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                 }
                 if (failure != null) {
@@ -217,6 +257,7 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
                     TextButton(onClick = { engine.toggle() }) { Text("Thử lại", color = pearl) }
                 }
             }
+            if (track.sourceName.equals("SoundCloud", ignoreCase = true)) SourceCredit(track)
         }
         // A gesture started on the outgoing song must not seek the next one.
         key(track?.id, duration > 0L, failure != null) {
@@ -224,6 +265,14 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
             val canSeek = track != null && duration > 0L && failure == null
             val position = if (online && duration == 0L) ui.position.coerceAtLeast(0L) else ui.position.coerceIn(0L, duration)
             fun target(fraction: Float) = (fraction.toDouble() * duration).toLong().coerceIn(0L, duration)
+            val visual = remember { Animatable(position.toFloat()) }
+            LaunchedEffect(position, duration, ui.playing, ui.buffering, preview != null) {
+                val at = position.toFloat()
+                if (canSeek && ui.playing && !ui.buffering && preview == null &&
+                    at - visual.value in 1f..650f) {
+                    visual.animateTo(at, tween(235, easing = LinearEasing))
+                } else visual.snapTo(at)
+            }
             val elapsed = preview?.let { target(it) } ?: position
             val elapsedText = clockLabel(elapsed)
             val totalText = if (canSeek) clockLabel(duration) else "–:–"
@@ -238,7 +287,7 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
                     Box(Modifier.size(22.dp).shadow(5.dp, CircleShape).background(pearl, CircleShape)
                         .border(2.dp, sea, CircleShape))
                 },
-                value = preview ?: (position.toFloat() / duration.coerceAtLeast(1L)),
+                value = preview ?: (visual.value / duration.coerceAtLeast(1L)).coerceIn(0f, 1f),
                 onValueChange = { preview = it },
                 enabled = canSeek,
                 onValueChangeFinished = {

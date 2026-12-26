@@ -7,6 +7,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Bundle
+import androidx.media3.common.MimeTypes
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
@@ -46,6 +48,8 @@ import java.util.concurrent.Executor
 data class Track(
     val id: String, val title: String, val artist: String,
     private val initialArt: Bitmap?,
+    val artworkUrl: String? = null,
+    val permalink: String? = null,
     private val covers: Covers? = null
 ) {
     val art: Bitmap?
@@ -94,22 +98,29 @@ data class MusicUi(
     val shuffle: Boolean = false,
     val repeat: Boolean = false,
     val buffering: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    val queue: List<Track> = emptyList()
 ) {
     val position: Long get() = clock.longValue
 }
 
-internal fun MusicUi.trackFor(id: String?, online: List<Track>): Track? {
+// Use the Media3 queue index even when the visible order is shuffled.
+internal fun MusicUi.trackFor(id: String?, queueById: Map<String, Track>): Track? {
     if (id == null) return null
-    return tracks.firstOrNull { it.id == id } ?: online.firstOrNull { it.id == id }
-        ?: current?.takeIf { it.id == id }
+    return queueById[id] ?: current?.takeIf { it.id == id }
 }
 
-private const val ONLINE = "https://archive.org/download/"
+private const val SC_API = "https://api.soundcloud.com/"
 private fun Track.item() = MediaItem.Builder().setMediaId(id).setUri(id)
-    .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).build()).build()
+    .apply { if (id.startsWith(SC_API)) setMimeType(MimeTypes.APPLICATION_M3U8) }
+    .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist)
+        .setExtras(Bundle().apply {
+            putString("cover", artworkUrl)
+            putString("link", permalink)
+        }).build()).build()
 private fun MediaItem.track() = Track(mediaId, mediaMetadata.title?.toString().orEmpty(),
-    mediaMetadata.artist?.toString().orEmpty(), null)
+    mediaMetadata.artist?.toString().orEmpty(), null, mediaMetadata.extras?.getString("cover"),
+    mediaMetadata.extras?.getString("link"))
 
 private const val LIBRARY = "music_library"
 
@@ -136,6 +147,9 @@ class PlaybackService : MediaSessionService() {
             val ended = player.playbackState == Player.STATE_ENDED
             edit.putString("lastTrack", item.mediaId)
                 .putLong("lastPosition", if (ended) 0L else player.currentPosition.coerceAtLeast(0L))
+        } ?: run {
+            if (prefs.getString("lastTrack", null)?.startsWith(SC_API) == true &&
+                !prefs.contains("onlineQueue")) edit.remove("lastTrack").remove("lastPosition")
         }
         edit.apply()
     }
@@ -158,6 +172,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(liquidMediaSourceFactory(this))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .setHandleAudioBecomingNoisy(true)
@@ -201,8 +216,13 @@ class Engine(application: Application) : AndroidViewModel(application) {
     private var controller: MediaController? = null
     private var pending: (() -> Unit)? = null
     private var online = emptyList<Track>()
+    private var pendingCloud = false
+    private var clearOnConnect = false
+    private var byId = emptyMap<String, Track>()
     private val listener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) = sync()
+        override fun onEvents(player: Player, events: Player.Events) {
+            sync(events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED))
+        }
     }
 
     init {
@@ -213,11 +233,12 @@ class Engine(application: Application) : AndroidViewModel(application) {
                 player.addListener(listener)
                 val action = pending
                 pending = null
-                if (action != null) action() else {
-                    if (player.mediaItemCount == 0) restoreOnline(player)
-                    appendMissing(player)
-                }
-                sync()
+                pendingCloud = false
+                if (clearOnConnect) clearSoundCloud()
+                if (player.mediaItemCount == 0) restoreOnline(player)
+                appendMissing(player)
+                sync(true)
+                action?.invoke()
                 while (isActive) {
                     delay(250)
                     if (player.isPlaying) clock.longValue = player.currentPosition.coerceAtLeast(0L)
@@ -263,7 +284,7 @@ class Engine(application: Application) : AndroidViewModel(application) {
         mutable.value = ui.value.copy(tracks = all, current = ui.value.current ?: all.first())
         if (persist) prefs.edit().putString("ids", JSONArray(all.map { it.id }).toString()).apply()
         controller?.let(::appendMissing)
-        sync()
+        sync(true)
     }
 
     private fun readCover(uri: Uri): Bitmap? = runCatching {
@@ -288,7 +309,7 @@ class Engine(application: Application) : AndroidViewModel(application) {
             }.getOrNull() ?: "Không có tiêu đề"
             val artist = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
                 ?.takeIf { it.isNotBlank() } ?: "Chưa rõ nghệ sĩ"
-            Track(uri.toString(), title, artist, null, covers)
+            Track(uri.toString(), title, artist, null, covers = covers)
         } finally {
             reader.release()
         }
@@ -307,13 +328,14 @@ class Engine(application: Application) : AndroidViewModel(application) {
 
     private fun restoreOnline(player: Player) {
         val id = prefs.getString("lastTrack", null) ?: return
-        if (!id.startsWith(ONLINE)) return
+        if (!isOnlineId(id) || id.startsWith(SC_API)) return
         val saved = runCatching {
             val list = JSONArray(prefs.getString("onlineQueue", "[]") ?: "[]")
             List(list.length()) {
                 val row = list.getJSONArray(it)
-                Track(row.getString(0), row.getString(1), row.getString(2), null)
-            }.filter { it.id.startsWith(ONLINE) }
+                Track(row.getString(0), row.getString(1), row.getString(2), null,
+                    row.optString(3).takeIf { it.isNotBlank() }, row.optString(4).takeIf { it.isNotBlank() })
+            }.filter { isOnlineId(it.id) }
         }.getOrNull() ?: return
         val index = saved.indexOfFirst { it.id == id }
         if (index < 0) return
@@ -322,21 +344,23 @@ class Engine(application: Application) : AndroidViewModel(application) {
     }
 
     fun playOnline(results: List<Track>, selected: Track) {
-        if (!selected.id.startsWith(ONLINE)) return
-        val player = controller ?: run { pending = { playOnline(results, selected) }; return }
-        online = (results + selected).filter { it.id.startsWith(ONLINE) }.distinctBy { it.id }
+        if (!isOnlineId(selected.id)) return
+        val player = controller ?: run { pendingCloud = selected.id.startsWith(SC_API); pending = { playOnline(results, selected) }; return }
+        online = (results + selected).filter { isOnlineId(it.id) && it.id.startsWith(SC_API) == selected.id.startsWith(SC_API) }.distinctBy { it.id }
         val index = online.indexOfFirst { it.id == selected.id }
         val saved = JSONArray()
-        online.forEach { saved.put(JSONArray().put(it.id).put(it.title).put(it.artist)) }
-        prefs.edit().putString("onlineQueue", saved.toString()).apply()
+        online.forEach { saved.put(JSONArray().put(it.id).put(it.title).put(it.artist)
+            .put(it.artworkUrl.orEmpty().substringBefore('?')).put(it.permalink.orEmpty().substringBefore('?'))) }
+        if (selected.id.startsWith(SC_API)) prefs.edit().remove("onlineQueue").apply()
+        else prefs.edit().putString("onlineQueue", saved.toString()).apply()
         player.setMediaItems(online.map { it.item() }, index, 0L)
         player.prepare()
         player.play()
-        sync()
+        sync(true)
     }
 
     private fun appendMissing(player: Player) {
-        if (player.mediaItemCount > 0 && player.getMediaItemAt(0).mediaId.startsWith(ONLINE)) return
+        if (player.mediaItemCount > 0 && isOnlineId(player.getMediaItemAt(0).mediaId)) return
         val existing = (0 until player.mediaItemCount).mapTo(hashSetOf()) { player.getMediaItemAt(it).mediaId }
         val items = ui.value.tracks.filterNot { it.id in existing }.map { it.item() }
         if (items.isEmpty()) return
@@ -352,16 +376,38 @@ class Engine(application: Application) : AndroidViewModel(application) {
         player.setMediaItems(items, index.coerceAtLeast(0), position)
     }
 
-    private fun sync() {
+    private fun sync(refreshQueue: Boolean = false) {
         val p = controller ?: return
         val state = ui.value
+        var queue = state.queue
+        if (refreshQueue || state.queue.size != p.mediaItemCount) {
+            val known = (state.tracks + online).associateBy { it.id }
+            val natural = List(p.mediaItemCount) { index ->
+                val item = p.getMediaItemAt(index)
+                known[item.mediaId] ?: item.track()
+            }
+            byId = natural.associateBy { it.id }
+            online = natural.filter { isOnlineId(it.id) }
+            queue = if (p.shuffleModeEnabled) {
+                val timeline = p.currentTimeline
+                var index = timeline.getFirstWindowIndex(true)
+                buildList<Track> {
+                    while (index in natural.indices && size < natural.size) {
+                        add(natural[index])
+                        index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, true)
+                    }
+                }.takeIf { it.size == natural.size } ?: natural
+            } else natural
+        }
         val id = p.currentMediaItem?.mediaId
         clock.longValue = p.currentPosition.coerceAtLeast(0L)
         mutable.value = state.copy(
-            current = state.trackFor(id, online) ?: p.currentMediaItem?.track(),
+            queue = queue,
+            current = state.trackFor(id, byId) ?: p.currentMediaItem?.track(),
             buffering = p.playbackState == Player.STATE_BUFFERING,
             error = p.playerError?.let {
-                if (id?.startsWith(ONLINE) == true) "Không phát được bản nhạc trực tuyến. Hãy thử lại."
+                if (id?.startsWith(SC_API)==true && CloudSession.token.value==null) "Cần nhập lại mã SoundCloud."
+                else if (id != null && isOnlineId(id)) "Không phát được bản nhạc trực tuyến. Hãy thử lại."
                 else "Không mở được tệp nhạc. Hãy chọn lại tệp."
             },
             playing = p.isPlaying,
@@ -372,12 +418,12 @@ class Engine(application: Application) : AndroidViewModel(application) {
     }
 
     fun play(track: Track) {
-        if (track.id.startsWith(ONLINE)) {
+        if (isOnlineId(track.id)) {
             playOnline(online, track)
             return
         }
-        val player = controller ?: run { pending = { play(track) }; return }
-        if (player.mediaItemCount > 0 && player.getMediaItemAt(0).mediaId.startsWith(ONLINE)) {
+        val player = controller ?: run { pendingCloud = false; pending = { play(track) }; return }
+        if (player.mediaItemCount > 0 && isOnlineId(player.getMediaItemAt(0).mediaId)) {
             val local = ui.value.tracks
             val target = local.indexOfFirst { it.id == track.id }
             if (target < 0) return
@@ -385,7 +431,7 @@ class Engine(application: Application) : AndroidViewModel(application) {
             player.setMediaItems(local.map { it.item() }, target, 0L)
             player.prepare()
             player.play()
-            sync()
+            sync(true)
             return
         }
         appendMissing(player)
@@ -398,21 +444,38 @@ class Engine(application: Application) : AndroidViewModel(application) {
         sync()
     }
 
-    fun pauseForWeb() {
-        val player = controller
-        if (player == null) {
-            // Supersede any pending play command, preserving the paused queue on reconnect.
-            pending = {
-                controller?.let { connected ->
-                    connected.pause()
-                    if (connected.mediaItemCount == 0) restoreOnline(connected)
-                    appendMissing(connected)
-                }
-            }
-            return
-        }
-        player.pause()
+    fun jumpTo(track: Track) {
+        val player = controller ?: return
+        val index = (0 until player.mediaItemCount).firstOrNull {
+            player.getMediaItemAt(it).mediaId == track.id
+        } ?: return
+        player.seekToDefaultPosition(index)
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+        player.play()
         sync()
+    }
+
+    fun clearSoundCloud() {
+        if (pendingCloud) {
+            pending = null
+            pendingCloud = false
+        }
+        val edit = prefs.edit()
+        if (prefs.getString("lastTrack", null)?.startsWith(SC_API) == true) {
+            edit.remove("lastTrack").remove("lastPosition")
+        }
+        val saved = runCatching { JSONArray(prefs.getString("onlineQueue", "[]") ?: "[]") }.getOrNull()
+        if (saved?.optJSONArray(0)?.optString(0)?.startsWith(SC_API) == true) edit.remove("onlineQueue")
+        edit.apply()
+        val player = controller ?: run { clearOnConnect = true; return }
+        clearOnConnect = false
+        if (player.mediaItemCount == 0 || !player.getMediaItemAt(0).mediaId.startsWith(SC_API)) return
+        online = emptyList()
+        player.pause()
+        player.stop()
+        player.clearMediaItems()
+        appendMissing(player)
+        sync(true)
     }
 
     fun toggle() {

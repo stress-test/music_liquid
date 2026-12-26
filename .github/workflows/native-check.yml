@@ -1,0 +1,60 @@
+name: Native APK smoke test
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Android APK run ID
+        required: true
+        type: string
+  push:
+    branches: [main]
+    paths: ['.github/workflows/native-check.yml', '.github/scripts/native_smoke.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Find Android APK
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID=$(gh run list --branch main --workflow android.yml --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          fi
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          echo "id=$RUN_ID" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.source.outputs.id }}
+          name: Luma-Android
+          path: dist
+      - name: Boot Android 34 and exercise the installed build
+        run: |
+          sudo chmod g+rw /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          image='system-images;android-34;default;x86_64'
+          sdkmanager --install emulator "$image" >/dev/null
+          echo no | avdmanager create avd -f -n liquid -k "$image" --device pixel_5
+          emulator -avd liquid -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -no-metrics >/tmp/emulator.log 2>&1 &
+          trap 'tail -20 /tmp/emulator.log; adb emu kill || true' EXIT
+          timeout 210 adb wait-for-device
+          timeout 210 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
+          adb shell input keyevent 82
+          adb shell wm size 900x1950
+          adb shell wm density 400
+          python3 .github/scripts/native_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Native-screens
+          path: check/
