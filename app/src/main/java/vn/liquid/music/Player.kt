@@ -107,7 +107,7 @@ fun Player(ui: MusicUi, engine: Engine, onCollapse: () -> Unit) {
         Modifier.fillMaxSize().nestedScroll(dismiss).graphicsLayer {
             translationY = pull
             alpha = 1f - .16f * pull / threshold
-        }.background(Color.Black.copy(alpha = .24f))
+        }.background(Brush.verticalGradient(listOf(Color.Black.copy(.07f), Color.Black.copy(.30f))))
             .safeDrawingPadding().padding(horizontal = 22.dp)
     ) {
         val wide = maxWidth > maxHeight && maxWidth >= 560.dp
@@ -148,7 +148,8 @@ private fun RecordSleeve(track: Track?, playing: Boolean, side: Dp) {
     val corners = RoundedCornerShape(28.dp)
     Crossfade(track, modifier = Modifier.playerBounds(track?.id, true).size(side).scale(zoom).shadow(20.dp, corners)
         .clip(corners).background(Color(0xFF131C31))
-        .border(1.dp, Color.White.copy(alpha = .19f), corners),
+        .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(.54f),
+            Color.Transparent, Color.White.copy(.23f))), corners),
         animationSpec = tween(380), label = "art") { song ->
         val bitmap = song?.art
         if (bitmap != null) {
@@ -255,7 +256,9 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
                         IconButton(onClick = { engine.toggle() }, enabled = track != null,
                             interactionSource = press,
                             modifier = Modifier.size(62.dp).scale(scale).shadow(7.dp, CircleShape)
-                                .background(Brush.linearGradient(listOf(pearl, sea)), CircleShape)) {
+                                .background(Brush.linearGradient(listOf(Color.White, Color(0xFFE4F5FF),
+                                    Color(0xFF9DDFD6))), CircleShape)
+                                .border(1.dp, Color.White.copy(.82f), CircleShape)) {
                             Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 if (ui.playing) "Tạm dừng" else "Phát", Modifier.size(36.dp),
                                 tint = Color(0xFF131828))
