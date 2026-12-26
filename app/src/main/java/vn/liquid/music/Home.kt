@@ -292,8 +292,8 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
             Glass(Modifier.fillMaxWidth(),24.dp) {
                 Row(Modifier.fillMaxWidth().clickable(onClick=onExpand).padding(9.dp),
                     verticalAlignment=Alignment.CenterVertically) {
-                    Sleeve(song,46.dp)
-                    Caption(song,Modifier.weight(1f).padding(start=11.dp))
+                    Box(Modifier.playerBounds(song.id, true)) { Sleeve(song,46.dp) }
+                    Caption(song,Modifier.weight(1f).padding(start=11.dp).playerBounds(song.id, false))
                     IconButton(onClick={engine.toggle()}) {
                         Icon(if(ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             if(ui.playing) "Tạm dừng" else "Phát",Modifier.size(30.dp),tint=mint)

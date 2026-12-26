@@ -45,10 +45,7 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(Scene provides Backdrop(size,tint)) {
                     Box(Modifier.fillMaxSize().onSizeChanged { size = it }.optics(0.dp)) {
                         val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-                        AnimatedContent(expanded, transitionSpec = {
-                            (fadeIn(tween(300)) + slideInVertically(tween(370)) { if(targetState) it/3 else -it/9 }) togetherWith
-                                (fadeOut(tween(180)) + slideOutVertically(tween(300)) { if(targetState) -it/9 else it/3 })
-                        }, label="player") { full ->
+                        PlayerScene(expanded) { full ->
                             holder.SaveableStateProvider(full) {
                                 if(full) Player(ui,engine) { expanded=false }
                                 else Home(ui,engine) { expanded=true }
