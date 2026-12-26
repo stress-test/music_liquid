@@ -101,8 +101,6 @@ private fun RecordSleeve(track: Track?, playing: Boolean, side: Dp) {
 private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
     val track = ui.current
     val duration = ui.duration.coerceAtLeast(0L)
-    var dragging by remember(track?.id, duration) { mutableStateOf<Float?>(null) }
-    val progress = dragging ?: (ui.position.toFloat() / duration.coerceAtLeast(1L)).coerceIn(0f, 1f)
     Column(modifier.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(track?.title ?: "Chưa chọn bài hát", Modifier.fillMaxWidth(), color = pearl,
             fontWeight = FontWeight.Bold, fontSize = 25.sp, lineHeight = 30.sp,
@@ -111,39 +109,76 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
         Text(track?.artist.orEmpty(), Modifier.fillMaxWidth(), color = pearl.copy(alpha = .75f),
             fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(10.dp))
-        Slider(value = progress, onValueChange = { dragging = it },
-            enabled = duration > 0 && track != null,
-            onValueChangeFinished = {
-                dragging?.let { engine.seek((it * duration).toLong().coerceIn(0L, duration)) }
-                dragging = null
-            }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Tua bài hát" },
-            colors = SliderDefaults.colors(thumbColor = pearl, activeTrackColor = pearl,
-                inactiveTrackColor = pearl.copy(alpha = .2f)))
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(clockLabel((progress * duration).toLong()), color = pearl, fontSize = 12.sp)
-            Text(if (duration > 0) clockLabel(duration) else "–:–",
-                color = pearl.copy(alpha = .73f), fontSize = 12.sp)
+        // A gesture started on the outgoing song must not seek the next one.
+        key(track?.id, duration > 0L) {
+            var preview by remember { mutableStateOf<Float?>(null) }
+            val canSeek = track != null && duration > 0L
+            val position = ui.position.coerceIn(0L, duration)
+            fun target(fraction: Float) = (fraction.toDouble() * duration).toLong().coerceIn(0L, duration)
+            val elapsed = preview?.let { target(it) } ?: position
+            val elapsedText = clockLabel(elapsed)
+            val totalText = if (canSeek) clockLabel(duration) else "–:–"
+            Slider(
+                value = preview ?: (position.toFloat() / duration.coerceAtLeast(1L)),
+                onValueChange = { preview = it },
+                enabled = canSeek,
+                onValueChangeFinished = {
+                    val fraction = preview
+                    preview = null
+                    if (fraction != null && canSeek && engine.ui.value.current?.id == track?.id) {
+                        engine.seek(target(fraction))
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().semantics {
+                    contentDescription = "Tua bài hát"
+                    stateDescription = if (canSeek) "$elapsedText trên $totalText" else "Chưa có thời lượng"
+                },
+                colors = SliderDefaults.colors(thumbColor = pearl, activeTrackColor = pearl,
+                    inactiveTrackColor = pearl.copy(alpha = .2f))
+            )
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(elapsedText, color = pearl, fontSize = 12.sp)
+                Text(totalText, color = pearl.copy(alpha = .73f), fontSize = 12.sp)
+            }
         }
         Spacer(Modifier.height(20.dp))
         Glass(Modifier.fillMaxWidth(), radius = 44.dp) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically) {
-                ModeButton(Icons.Rounded.Shuffle, "Phát ngẫu nhiên", ui.shuffle) { engine.toggleShuffle() }
-                IconButton(onClick = { engine.previous() }, enabled = track != null) {
-                    Icon(Icons.Rounded.SkipPrevious, "Bài trước", Modifier.size(33.dp), tint = pearl)
+            // Four 48 dp touch targets plus the 62 dp play button.
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val compact = maxWidth < 254.dp
+                val shuffleButton: @Composable () -> Unit = {
+                    ModeButton(Icons.Rounded.Shuffle, "Phát ngẫu nhiên", ui.shuffle) { engine.toggleShuffle() }
                 }
-                IconButton(onClick = { engine.toggle() }, enabled = track != null,
-                    modifier = Modifier.size(62.dp).background(pearl, CircleShape)) {
-                    Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        if (ui.playing) "Tạm dừng" else "Phát", Modifier.size(36.dp),
-                        tint = Color(0xFF131828))
+                val repeatButton: @Composable () -> Unit = {
+                    ModeButton(Icons.Rounded.Repeat, "Lặp lại bài hiện tại", ui.repeat) { engine.toggleRepeat() }
                 }
-                IconButton(onClick = { engine.next() }, enabled = track != null) {
-                    Icon(Icons.Rounded.SkipNext, "Bài tiếp theo", Modifier.size(33.dp), tint = pearl)
+                Column {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        if (!compact) shuffleButton()
+                        IconButton(onClick = { engine.previous() }, enabled = track != null) {
+                            Icon(Icons.Rounded.SkipPrevious, "Bài trước", Modifier.size(33.dp), tint = pearl)
+                        }
+                        IconButton(onClick = { engine.toggle() }, enabled = track != null,
+                            modifier = Modifier.size(62.dp).background(pearl, CircleShape)) {
+                            Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                if (ui.playing) "Tạm dừng" else "Phát", Modifier.size(36.dp),
+                                tint = Color(0xFF131828))
+                        }
+                        IconButton(onClick = { engine.next() }, enabled = track != null) {
+                            Icon(Icons.Rounded.SkipNext, "Bài tiếp theo", Modifier.size(33.dp), tint = pearl)
+                        }
+                        if (!compact) repeatButton()
+                    }
+                    if (compact) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            shuffleButton()
+                            repeatButton()
+                        }
+                    }
                 }
-                ModeButton(Icons.Rounded.Repeat, "Lặp lại", ui.repeat) { engine.toggleRepeat() }
             }
         }
     }
@@ -157,4 +192,11 @@ private fun ModeButton(icon: ImageVector, label: String, enabled: Boolean, toggl
     }
 }
 
-private fun clockLabel(ms: Long): String = String.format(Locale.ROOT, "%d:%02d", ms / 60000, ms / 1000 % 60)
+private fun clockLabel(ms: Long): String {
+    val seconds = ms / 1000
+    return if (seconds >= 3600) {
+        String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+    } else {
+        String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
+    }
+}
