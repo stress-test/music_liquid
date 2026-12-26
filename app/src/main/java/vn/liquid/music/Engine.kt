@@ -99,6 +99,12 @@ data class MusicUi(
     val position: Long get() = clock.longValue
 }
 
+internal fun MusicUi.trackFor(id: String?, online: List<Track>): Track? {
+    if (id == null) return null
+    return tracks.firstOrNull { it.id == id } ?: online.firstOrNull { it.id == id }
+        ?: current?.takeIf { it.id == id }
+}
+
 private const val ONLINE = "https://archive.org/download/"
 private fun Track.item() = MediaItem.Builder().setMediaId(id).setUri(id)
     .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).build()).build()
@@ -352,8 +358,7 @@ class Engine(application: Application) : AndroidViewModel(application) {
         val id = p.currentMediaItem?.mediaId
         clock.longValue = p.currentPosition.coerceAtLeast(0L)
         mutable.value = state.copy(
-            current = state.tracks.find { it.id == id } ?: online.find { it.id == id }
-                ?: state.current?.takeIf { it.id == id } ?: p.currentMediaItem?.track() ?: state.current,
+            current = state.trackFor(id, online) ?: p.currentMediaItem?.track(),
             buffering = p.playbackState == Player.STATE_BUFFERING,
             error = p.playerError?.let {
                 if (id?.startsWith(ONLINE) == true) "Không phát được bản nhạc trực tuyến. Hãy thử lại."
@@ -390,6 +395,23 @@ class Engine(application: Application) : AndroidViewModel(application) {
         player.seekToDefaultPosition(index)
         player.prepare()
         player.play()
+        sync()
+    }
+
+    fun pauseForWeb() {
+        val player = controller
+        if (player == null) {
+            // Supersede any pending play command, preserving the paused queue on reconnect.
+            pending = {
+                controller?.let { connected ->
+                    connected.pause()
+                    if (connected.mediaItemCount == 0) restoreOnline(connected)
+                    appendMissing(connected)
+                }
+            }
+            return
+        }
+        player.pause()
         sync()
     }
 
