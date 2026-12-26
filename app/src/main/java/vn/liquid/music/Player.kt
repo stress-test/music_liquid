@@ -47,14 +47,14 @@ fun Player(ui: MusicUi, engine: Engine, onCollapse: () -> Unit) {
                     color = pearl, fontSize = 12.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
             }
             if (wide) {
-                Row(Modifier.fillMaxWidth().heightIn(min = (maxHeight - 56.dp).coerceAtLeast(0.dp)),
+                Row(Modifier.fillMaxWidth().heightIn(min = (this@BoxWithConstraints.maxHeight - 56.dp).coerceAtLeast(0.dp)),
                     horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically) {
                     RecordSleeve(track, ui.playing, side.coerceAtLeast(160.dp))
                     PlayerControls(ui, engine, Modifier.weight(1f).widthIn(max = 460.dp))
                 }
             } else {
-                Column(Modifier.heightIn(min = (maxHeight - 56.dp).coerceAtLeast(0.dp)),
+                Column(Modifier.heightIn(min = (this@BoxWithConstraints.maxHeight - 56.dp).coerceAtLeast(0.dp)),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceEvenly) {
                     RecordSleeve(track, ui.playing, side.coerceAtLeast(174.dp))
