@@ -29,6 +29,8 @@ import androidx.compose.ui.text.input.ImeAction
 import java.text.Normalizer
 import java.util.Locale
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
@@ -117,12 +119,20 @@ private fun LibraryTabs(scene: DockScene, tab: Int, titles: List<String>, select
     DockGlass(scene, Modifier.fillMaxWidth().padding(bottom = 9.dp), 32.dp) {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(5.dp)) {
             val width = maxWidth / titles.size
-            val position by animateDpAsState(width * tab, label = "Library tab")
+            val position by animateDpAsState(width * tab,
+                animationSpec = spring(dampingRatio = .79f, stiffness = 420f), label = "Library tab")
             val capsule = RoundedCornerShape(27.dp)
             Box(Modifier.matchParentSize()) {
                 Box(Modifier.offset { IntOffset(position.roundToPx(), 0) }
-                    .width(width).fillMaxHeight().clip(capsule)
-                    .background(Brush.verticalGradient(listOf(mint.copy(.18f), mint.copy(.045f))))
+                    .width(width).fillMaxHeight().graphicsLayer {
+                        val distance = kotlin.math.abs(position.toPx() - width.toPx() * tab)
+                        val stretch = (distance / width.toPx().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        scaleX = 1f + .105f * stretch
+                        scaleY = 1f - .07f * stretch
+                    }.clip(capsule)
+                    .background(Brush.verticalGradient(
+                        0f to Color.White.copy(.32f), .17f to mint.copy(.19f),
+                        .63f to mint.copy(.09f), 1f to mint.copy(.22f)))
                     .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(.82f),
                         mint.copy(.12f), mint.copy(.58f))), capsule))
             }
@@ -134,7 +144,7 @@ private fun LibraryTabs(scene: DockScene, tab: Int, titles: List<String>, select
                         .heightIn(min = 48.dp).padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(icons[index], null, Modifier.size(22.dp).glyphContrast(), tint = tint)
-                        Text(title, Modifier.labelContrast(), style = TextStyle(shadow = Shadow(Color.Black, blurRadius = 7f)), color = tint, fontWeight = FontWeight.SemiBold,
+                        Text(title, Modifier.labelContrast(), style = TextStyle(shadow = Shadow(Color.Black.copy(.70f), blurRadius = 4f)), color = tint, fontWeight = FontWeight.SemiBold,
                             fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -232,7 +242,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
                         Icon(Icons.Rounded.Close,"Xóa tìm kiếm",tint=faded)
                     }
                     IconButton(onClick={ focus.clearFocus() }) {
-                        Icon(Icons.Rounded.ArrowForward,"Tìm kiếm",tint=mint)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowForward,"Tìm kiếm",tint=mint)
                     }
                 }
             }

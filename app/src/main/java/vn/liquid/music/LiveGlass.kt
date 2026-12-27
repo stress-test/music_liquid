@@ -178,8 +178,8 @@ half4 main(float2 p) {
 // Keep the icon legible over a moving white cover without darkening the whole sheet.
 internal fun Modifier.glyphContrast() = drawWithCache {
     val r = size.maxDimension * .77f
-    val gradient = Brush.radialGradient(listOf(Color.Black.copy(.48f),
-        Color.Black.copy(.22f), Color.Transparent), Offset(size.width * .5f, size.height * .5f), r)
+    val gradient = Brush.radialGradient(listOf(Color.Black.copy(.28f),
+        Color.Black.copy(.12f), Color.Transparent), Offset(size.width * .5f, size.height * .5f), r)
     onDrawBehind { drawCircle(gradient, r) }
 }
 
@@ -188,8 +188,8 @@ internal fun Modifier.labelContrast() = drawWithCache {
     val radius = size.height * .5f + 10.dp.toPx()
     val aspect = (size.width * .5f + 16.dp.toPx()) / radius
     val gradient = Brush.radialGradient(
-        0f to Color.Black.copy(.48f),
-        .50f to Color.Black.copy(.37f),
+        0f to Color.Black.copy(.28f),
+        .50f to Color.Black.copy(.17f),
         1f to Color.Transparent,
         center = Offset(size.width * .5f, size.height * .5f),
         radius = radius

@@ -3,6 +3,8 @@
 
 package vn.liquid.music
 
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionLayout
@@ -123,7 +125,7 @@ fun Player(ui: MusicUi, engine: Engine, onCollapse: () -> Unit) {
                     Icon(Icons.Rounded.KeyboardArrowDown, "Thu nhỏ", Modifier.size(32.dp), tint = pearl)
                 }
                 IconButton(onClick = { queueVisible = true }, modifier = Modifier.align(Alignment.CenterEnd)) {
-                    Icon(Icons.Rounded.QueueMusic, "Hàng đợi", tint = pearl)
+                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Hàng đợi", tint = pearl)
                 }
                 Text(if (ui.playing) "ĐANG PHÁT" else "TRÌNH PHÁT",
                     color = pearl, fontSize = 12.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
@@ -238,7 +240,7 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
         Text(track?.artist.orEmpty(), Modifier.fillMaxWidth(), color = pearl.copy(alpha = .75f),
             fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(10.dp))
-        if (online && track != null) {
+        if (online) {
             Row(Modifier.fillMaxWidth().heightIn(min = 32.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {

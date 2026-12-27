@@ -1,5 +1,9 @@
 package vn.liquid.music
 
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+
+import androidx.compose.material.icons.automirrored.rounded.Sort
+
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -59,7 +63,7 @@ fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:Mus
             }
             if(source=="Audius" && term.isNotEmpty()) {
                 TextButton(onClick={ focus.clearFocus(); newest=!newest }) {
-                    Icon(Icons.Rounded.Sort,null,Modifier.size(18.dp),tint=accent)
+                    Icon(Icons.AutoMirrored.Rounded.Sort,null,Modifier.size(18.dp),tint=accent)
                     Spacer(Modifier.width(4.dp))
                     Text(if(newest) "Liên quan" else "Mới nhất",color=accent,fontSize=13.sp)
                 }
@@ -144,7 +148,7 @@ fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:Mus
                                 val toast = if (!ok) "Không thể xếp bài" else if(ui.repeat)
                                     "Đã xếp bài. Tắt lặp một bài để nghe tiếp." else "Đã xếp phát tiếp theo"
                                 android.widget.Toast.makeText(context,toast,android.widget.Toast.LENGTH_SHORT).show()
-                            }) { Icon(Icons.Rounded.PlaylistAdd,"Phát tiếp theo",tint=accent) }
+                            }) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd,"Phát tiếp theo",tint=accent) }
                         }
                     }
                 }

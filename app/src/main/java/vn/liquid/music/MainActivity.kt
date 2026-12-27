@@ -33,7 +33,10 @@ class MainActivity : ComponentActivity() {
     private val engine by viewModels<Engine>()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(androidx.activity.SystemBarStyle.dark(0))
+        enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.dark(0),
+            navigationBarStyle = androidx.activity.SystemBarStyle.dark(0x4410152C)
+        )
         setContent {
             val ui by engine.ui.collectAsStateWithLifecycle()
             var expanded by rememberSaveable { mutableStateOf(false) }
@@ -171,6 +174,7 @@ float3 field(float2 p) {
     float2 b = uv - float2(.96,.85);
     float wave = uv.y - .83 + .115*sin(uv.x*4.3 + .35);
     float arc = uv.y - .32 - .13*cos(uv.x*3.7);
+    float crest = uv.y - .10 - .072*sin(uv.x*4.2 + .7);
     float2 blend = smoothstep(float2(.04),float2(.96),uv);
     float3 hue = mix(tone0,tone1,blend.x);
     float3 ice = mix(tone2,tone3,blend.x);
@@ -179,7 +183,9 @@ float3 field(float2 p) {
         + ice*.28*falloff(-6.*dot(b,b))
         + hue*.22*falloff(-72.*wave*wave)
         + ice*.31*falloff(-1350.*wave*wave)
-        + tone1*.24*falloff(-250.*arc*arc);
+        + tone1*.26*falloff(-250.*arc*arc)
+        + tone3*.15*falloff(-550.*crest*crest)
+        + tone2*.10*falloff(-2100.*(crest-.015)*(crest-.015));
 }
 half4 main(float2 p) {
     float2 world = p+offsetPx;

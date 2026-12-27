@@ -26,7 +26,8 @@ fun CoverArt(song:Track, modifier:Modifier, fallback:@Composable ()->Unit) {
         image != null -> Image(remember(image) { image.asImageBitmap() },null,modifier,contentScale=ContentScale.Crop)
         remote?.startsWith("https://")==true -> key(remote) {
             val request = remember(remote) {
-                ImageRequest.Builder(context).data(remote).crossfade(300)
+                // The same artwork can be replayed on the dock and sampled for the palette.
+                ImageRequest.Builder(context).data(remote).allowHardware(false).crossfade(280)
                     .diskCachePolicy(CachePolicy.DISABLED).build()
             }
             SubcomposeAsyncImage(model=request,contentDescription=null,modifier=modifier,
