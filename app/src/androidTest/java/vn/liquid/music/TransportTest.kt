@@ -120,8 +120,11 @@ class TransportTest {
     }
 
     @Test fun prepareOnlySearchResumesAfterProviderSelectsRequestedTitle() {
-        main { publish("Đang thử",false,PS.ACTION_PREPARE_FROM_SEARCH or PS.ACTION_PLAY) }
-        await { !remote.state.playing && remote.state.canSearch && !remote.state.supports(PS.ACTION_PLAY_FROM_SEARCH) }
+        main {
+            session.setQueue(emptyList())
+            publish("Đang thử",false,PS.ACTION_PREPARE_FROM_SEARCH or PS.ACTION_PLAY)
+        }
+        await { remote.state.queue.isEmpty() && !remote.state.playing && remote.state.canSearch && !remote.state.supports(PS.ACTION_PLAY_FROM_SEARCH) }
         main { remote.play(Pick("Bài hai")) }
         expect("prepare:Bài hai")
         expect("play")
@@ -130,8 +133,11 @@ class TransportTest {
     }
 
     @Test fun prepareOnlyNeverPlaysAnUnrelatedSelection() {
-        main { publish("Đang thử",false,PS.ACTION_PREPARE_FROM_SEARCH or PS.ACTION_PLAY) }
-        await { !remote.state.playing && remote.state.supports(PS.ACTION_PREPARE_FROM_SEARCH) }
+        main {
+            session.setQueue(emptyList())
+            publish("Đang thử",false,PS.ACTION_PREPARE_FROM_SEARCH or PS.ACTION_PLAY)
+        }
+        await { remote.state.queue.isEmpty() && !remote.state.playing && remote.state.supports(PS.ACTION_PREPARE_FROM_SEARCH) }
         main { remote.play(Pick("Yêu cầu khác")) }
         expect("prepare:Yêu cầu khác")
         await { remote.state.current?.title=="Bài hai" }
