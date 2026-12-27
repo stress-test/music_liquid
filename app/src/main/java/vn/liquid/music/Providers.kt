@@ -19,7 +19,7 @@ internal const val AUDIO = "https://api.audius.co/v1/tracks/"
 internal const val CLOUD = "https://api.soundcloud.com/tracks/"
 private val cloudEntry = Regex("https://api\\.soundcloud\\.com/tracks/soundcloud:tracks:[0-9]+/streams")
 private val audioEntry = Regex("https://api\\.audius\\.co/v1/tracks/[A-Za-z0-9_-]+/stream")
-fun isOnlineId(id: String) = audioEntry.matches(id) || cloudEntry.matches(id) ||
+fun isOnlineId(id: String) = extraSource(id) != null || audioEntry.matches(id) || cloudEntry.matches(id) ||
     (id.startsWith("https://archive.org/download/") && id.endsWith(".mp3",true) &&
         '?' !in id && '#' !in id && "/../" !in id)
 
@@ -27,7 +27,7 @@ val Track.sourceName: String get() = when {
     id.startsWith(AUDIO) -> "Audius"
     id.startsWith(CLOUD) -> "SoundCloud"
     id.startsWith("https://archive.org/") -> "Archive"
-    else -> "Trên máy"
+    else -> extraSource(id) ?: "Trên máy"
 }
 
 internal fun encodeTerm(text: String) = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
@@ -41,6 +41,7 @@ internal object CloudSession {
 
 internal fun readApi(url: String, token: String? = null): String {
     val request = Request.Builder().url(url).header("Accept", "application/json")
+        .header("User-Agent","LiquidMusic/0.9 (Android)")
     if (token != null) {
         require(url.startsWith("https://api.soundcloud.com/"))
         request.header("Authorization","OAuth $token")
@@ -119,6 +120,9 @@ suspend fun searchNative(context:Context, source:String, query:String, forceRefr
     val q = encodeTerm(term.ifBlank { "Nhạc Việt" })
     val songs = when (source) {
         "Việt mới" -> latestVietnam(term)
+        HEAR -> searchHear(term)
+        OPEN_AUDIO -> searchOpen(term)
+        LIVE -> radioVietnam(term)
         "Archive" -> searchPublicDomain(context,term)
         "Audius" -> parseAudius(readApi(AUDIO+"search?query=$q&limit=30&app_name=LiquidMusic"))
         "SoundCloud" -> {
@@ -136,10 +140,15 @@ suspend fun searchNative(context:Context, source:String, query:String, forceRefr
 
 // Resolve only on the Media3 loader thread. The session token never travels to a CDN.
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-fun liquidMediaSourceFactory(context: Context): DefaultMediaSourceFactory {
-    val factory = ResolvingDataSource.Factory(DefaultDataSource.Factory(context)) { spec ->
+fun liquidMediaSourceFactory(
+    context: Context,
+    upstream: androidx.media3.datasource.DataSource.Factory = DefaultDataSource.Factory(context)
+): DefaultMediaSourceFactory {
+    val factory = ResolvingDataSource.Factory(upstream) { spec ->
         val id = spec.uri.toString()
-        if (!cloudEntry.matches(id)) spec else {
+        if (id.startsWith(HEAR_API) || id.startsWith(RADIO_API)) {
+            spec.withUri(Uri.parse(resolveExtra(id)))
+        } else if (!cloudEntry.matches(id)) spec else {
             val token = CloudSession.token.value ?: throw IOException("SoundCloud session required")
             val hls = try { chooseHls(readApi(id,token)) }
                 catch (e:Exception) { throw IOException("SoundCloud unavailable",e) }
@@ -148,4 +157,27 @@ fun liquidMediaSourceFactory(context: Context): DefaultMediaSourceFactory {
         }
     }
     return DefaultMediaSourceFactory(factory)
+}
+
+internal suspend fun searchAll(context:Context, query:String, refresh:Boolean,
+    report:(List<Track>,List<String>,Boolean)->Unit) = coroutineScope {
+    val term=query.trim().take(150)
+    val providers = if (term.isBlank()) listOf("Việt mới",OPEN_AUDIO) else listOf("Audius",HEAR,OPEN_AUDIO)
+    val pages=linkedMapOf<String,List<Track>>()
+    val errors=mutableListOf<String>()
+    // Concurrent I/O, but deliver the incremental results in this caller's UI context.
+    providers.forEach { name ->
+        launch {
+            val page=try {
+                withContext(Dispatchers.IO) { searchNative(context,name,term,refresh) }
+            } catch (cancel:CancellationException) { throw cancel }
+              catch (_:Exception) { errors.add(name); emptyList() }
+            ensureActive()
+            pages[name]=page
+            val merged=if (term.isEmpty()) (pages["Việt mới"].orEmpty()+pages[OPEN_AUDIO].orEmpty())
+                .distinctBy { it.id }.take(60)
+                else combineMatches(term,pages.values.toList())
+            report(merged,errors.toList(),pages.size==providers.size)
+        }
+    }
 }

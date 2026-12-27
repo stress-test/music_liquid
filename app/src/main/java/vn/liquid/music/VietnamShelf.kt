@@ -2,8 +2,12 @@ package vn.liquid.music
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.shadow
+import kotlin.math.absoluteValue
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,7 +37,7 @@ private val jadeLight = Color(0xffafffe1)
 private val releaseFormat = DateTimeFormatter.ofPattern("dd.MM.yyyy")
 
 @Composable
-fun VietnamShelf(ui: MusicUi, engine: Engine, onExpand: () -> Unit, onMore: () -> Unit) {
+fun VietnamShelf(ui: MusicUi, engine: Engine, onExpand: () -> Unit, quick:(String)->Unit, onMore: () -> Unit) {
     val context = LocalContext.current.applicationContext
     var attempt by remember { mutableIntStateOf(0) }
     var results by remember { mutableStateOf<List<Track>?>(null) }
@@ -56,14 +60,13 @@ fun VietnamShelf(ui: MusicUi, engine: Engine, onExpand: () -> Unit, onMore: () -
             Column(Modifier.weight(1f)) {
                 Text("Nhạc Việt mới", color = Color.White, fontWeight = FontWeight.Bold,
                     fontSize = 23.sp, lineHeight = 27.sp, letterSpacing = (-.65).sp)
-                Text("Theo ngày trên Audius", color = Color.White.copy(.72f), fontSize = 13.sp)
             }
             TextButton(onClick = onMore, contentPadding = PaddingValues(horizontal = 4.dp)) {
                 Text("Xem tất cả", color = jadeLight, fontSize = 13.sp)
                 Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = jadeLight)
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(4.dp))
         val songs = results
         if (songs.isNullOrEmpty()) {
             Glass(Modifier.fillMaxWidth().heightIn(min = 168.dp), 26.dp) {
@@ -80,24 +83,40 @@ fun VietnamShelf(ui: MusicUi, engine: Engine, onExpand: () -> Unit, onMore: () -
                     }
                 }
             }
+            QuickSources(quick)
         } else {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val cardWidth = minOf(330.dp, maxWidth * .89f)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    itemsIndexed(songs.take(12), key = { _, song -> song.id }) { index, song ->
-                        val active = ui.current?.id == song.id
-                        ReleaseCover(song, index, active && ui.playing, Modifier.width(cardWidth)) {
-                            if (!active) engine.playOnline(songs, song)
-                            else if (!ui.playing) engine.toggle()
-                            onExpand()
-                        }
-                    }
+            val featured = remember(songs) {
+                val unique=songs.distinctBy { it.artist.lowercase() }
+                (unique+songs).distinctBy { it.id }.take(7)
+            }
+            val pager=rememberPagerState(pageCount={featured.size})
+            HorizontalPager(state=pager,pageSpacing=12.dp,modifier=Modifier.fillMaxWidth()) { index ->
+                val song=featured[index]
+                val active=ui.current?.id == song.id
+                ReleaseCover(song,index,active && ui.playing,Modifier.fillMaxWidth().graphicsLayer {
+                    val distance=((pager.currentPage-index)+pager.currentPageOffsetFraction).absoluteValue.coerceAtMost(1f)
+                    scaleY=1f-.07f*distance
+                    alpha=1f-.32f*distance
+                }) {
+                    if(!active) engine.playOnline(songs,song)
+                    else if(!ui.playing) engine.toggle()
+                    onExpand()
                 }
             }
+            if(featured.size>1) Row(Modifier.fillMaxWidth().padding(top=12.dp),
+                horizontalArrangement=Arrangement.spacedBy(5.dp,Alignment.CenterHorizontally)) {
+                repeat(featured.size) { i ->
+                    val active=i==pager.currentPage
+                    val width by animateDpAsState(if(active) 20.dp else 5.dp,label="page")
+                    Box(Modifier.width(width).height(5.dp)
+                        .background(if(active) jadeLight else Color.White.copy(.30f),CircleShape))
+                }
+            }
+            QuickSources(quick)
             if (ui.current == null && ui.tracks.isEmpty() && songs.size > 1) {
                 Text("Nghe thêm", color=Color.White, fontSize=20.sp, fontWeight=FontWeight.Bold,
                     letterSpacing=(-.4).sp, modifier=Modifier.padding(top=22.dp, bottom=6.dp))
-                songs.drop(1).take(5).forEach { song ->
+                songs.drop(1).distinctBy { it.artist }.take(6).forEach { song ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp))
                         .clickable(role=Role.Button, onClickLabel="Phát trực tuyến") {
                             engine.playOnline(songs, song)
@@ -126,52 +145,52 @@ private fun ReleaseCover(song: Track, index: Int, playing: Boolean, modifier: Mo
     val day = remember(song.releaseDay) {
         song.releaseDay?.let { runCatching { LocalDate.parse(it).format(releaseFormat) }.getOrNull() }
     }
-    val shape = RoundedCornerShape(28.dp)
-    val accent = when (index % 3) {
-        0 -> Color(0xff39a89f)
-        1 -> Color(0xffc25779)
-        else -> Color(0xff8467d4)
-    }
-    Box(modifier.clip(shape).background(Color(0xff17203b))
-        .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(.55f), Color.White.copy(.06f),
-            Color.White.copy(.28f))), shape)
-        .clickable(role = Role.Button, onClickLabel = if (playing) "Mở trình phát" else "Phát bài hát", onClick = open)) {
-        Box(Modifier.matchParentSize()) { CoverArt(song, Modifier.fillMaxSize()) {
-            Canvas(Modifier.fillMaxSize()) {
-                val origin = Offset(size.width * .72f, size.height * .34f)
-                drawRect(Brush.radialGradient(listOf(accent, Color(0xff19223f)), origin, size.width))
-                for (i in 1..24) drawCircle(Color.White.copy(.22f), size.width * .027f * i,
-                    origin, style = Stroke(if (i % 5 == 0) 3.dp.toPx() else .7.dp.toPx()))
-            }
-        } }
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-            0f to Color.Black.copy(.18f), .36f to Color.Transparent,
-            .72f to Color(0xb6090b17), 1f to Color(0xf5080a16))))
-        Column(Modifier.fillMaxWidth().heightIn(min = 240.dp).padding(18.dp),
-            verticalArrangement = Arrangement.SpaceBetween) {
-            Row(Modifier.clip(CircleShape).background(Color.Black.copy(.53f))
-                .border(1.dp, Color.White.copy(.23f), CircleShape).padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(6.dp).background(jadeLight, CircleShape))
-                Spacer(Modifier.width(7.dp))
-                Text(day ?: "Audius", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
-            }
-            Spacer(Modifier.height(52.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 10.dp)) {
-                    Text(song.title, color = Color.White, fontSize = 22.sp, lineHeight = 26.sp,
-                        letterSpacing = (-.5).sp, fontWeight = FontWeight.Bold,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(4.dp))
-                    Text(song.artist, color = Color.White.copy(.84f), fontSize = 14.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val shape=RoundedCornerShape(31.dp)
+    val accent=listOf(Color(0xff559cbd),Color(0xffb75691),Color(0xff9676ff))[index%3]
+    Box(modifier.heightIn(min=224.dp,max=310.dp).aspectRatio(1.31f,matchHeightConstraintsFirst=false)
+        .shadow(14.dp,shape).clip(shape)
+        .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(.72f), Color.White.copy(.05f),
+            Color.White.copy(.32f))), shape)
+        .clickable(role=Role.Button,onClickLabel=if(playing) "Mở trình phát" else "Phát bài hát",onClick=open)) {
+        ListWithDock(Modifier.fillMaxSize(), list={
+            Box(Modifier.fillMaxSize().background(Color(0xff13233b))) {
+                CoverArt(song,Modifier.fillMaxSize()) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val origin = Offset(size.width * .65f,size.height * .34f)
+                        drawRect(Brush.radialGradient(listOf(accent,Color(0xff172140)),origin,size.width))
+                        for(i in 1..24) drawCircle(Color.White.copy(.23f),size.width*.026f*i,origin,
+                            style=Stroke(if(i%5==0) 3.dp.toPx() else .7.dp.toPx()))
+                    }
                 }
-                Box(Modifier.size(50.dp).background(if (playing) jadeLight else Color.White, CircleShape),
-                    contentAlignment = Alignment.Center) {
-                    Icon(if (playing) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,
-                        if (playing) "Đang phát" else null, Modifier.size(30.dp), tint = Color(0xff101322))
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                    0f to Color.Black.copy(.24f),.42f to Color.Transparent,1f to Color.Black.copy(.46f))))
+            }
+        }) { cover ->
+            DockGlass(cover,Modifier.fillMaxWidth().padding(11.dp),23.dp) {
+                Row(Modifier.fillMaxWidth().background(Color(0x49141929)).padding(start=15.dp,end=11.dp,top=12.dp,bottom=12.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end=10.dp)) {
+                        Text(song.title,color=Color.White,fontSize=20.sp,lineHeight=23.sp,letterSpacing=(-.45).sp,
+                            fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(3.dp))
+                        Text(song.artist,color=Color.White.copy(.86f),fontSize=14.sp,
+                            maxLines=1,overflow=TextOverflow.Ellipsis)
+                    }
+                    Box(Modifier.size(48.dp).background(Brush.linearGradient(listOf(Color.White,Color(0xffa5fff2))),
+                        CircleShape).border(1.dp,Color.White,CircleShape),contentAlignment=Alignment.Center) {
+                        Icon(if(playing) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,
+                            if(playing) "Đang phát" else null,Modifier.size(31.dp),tint=Color(0xff101a27))
+                    }
                 }
             }
+        }
+        Row(Modifier.padding(15.dp).clip(CircleShape).background(Color.Black.copy(.49f))
+            .border(.7.dp,Color.White.copy(.34f),CircleShape).padding(horizontal=11.dp,vertical=6.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            Icon(Icons.Rounded.GraphicEq,null,Modifier.size(16.dp),tint=jadeLight)
+            Spacer(Modifier.width(6.dp))
+            Text(song.sourceName + (day?.let { "  ·  $it" } ?: ""),fontSize=12.sp,
+                color=Color.White,fontWeight=FontWeight.SemiBold)
         }
     }
 }

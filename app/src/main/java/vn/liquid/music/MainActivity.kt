@@ -55,8 +55,8 @@ class MainActivity : ComponentActivity() {
             val art = ui.current?.art ?: remote
             // Sample once per cover, never per playback tick. Hue accents survive monochrome art.
             val colors = remember(art) {
-                val defaults = listOf(Color(0xFF8866EF), Color(0xFF397AB9),
-                    Color(0xFFAE609B), Color(0xFF22A5AB))
+                val defaults = listOf(Color(0xFF6952E6), Color(0xFF209BB2),
+                    Color(0xFFD86C98), Color(0xFF3B72DD))
                 if (art == null) defaults else runCatching {
                     val tile = android.graphics.Bitmap.createScaledBitmap(art, 8, 8, true)
                     defaults.mapIndexed { index, base ->
@@ -70,10 +70,20 @@ class MainActivity : ComponentActivity() {
                     }
                 }.getOrDefault(defaults)
             }
+            // Downsample once when the track changes. The glass samples this same small
+            // colour image in screen space, including on the player and the search bar.
+            val ambient=remember(art) {
+                val tile=art?.let { runCatching { android.graphics.Bitmap.createScaledBitmap(it,14,14,true) }.getOrNull() }
+                    ?: android.graphics.Bitmap.createBitmap(14,14,android.graphics.Bitmap.Config.ARGB_8888)
+                android.graphics.BitmapShader(tile,android.graphics.Shader.TileMode.CLAMP,
+                    android.graphics.Shader.TileMode.CLAMP).also {
+                    if(Build.VERSION.SDK_INT>=33) it.setFilterMode(android.graphics.BitmapShader.FILTER_MODE_LINEAR)
+                }
+            }
             val palette = colors.map { animateColorAsState(it, tween(640), label = "cover") }
             var size by remember { mutableStateOf(IntSize(1,1)) }
             MaterialTheme(colorScheme = darkColorScheme(primary=Color(0xFFB1FCE3))) {
-                CompositionLocalProvider(Scene provides Backdrop(size,palette)) {
+                CompositionLocalProvider(Scene provides Backdrop(size,palette,ambient)) {
                     Box(Modifier.fillMaxSize().onSizeChanged { size = it }.optics(0.dp)) {
                         val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                         PlayerScene(expanded) { full ->
@@ -89,7 +99,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class Backdrop(val size: IntSize, val palette: List<State<Color>>)
+private data class Backdrop(val size: IntSize, val palette: List<State<Color>>,val ambient: android.graphics.BitmapShader)
 private val Scene = staticCompositionLocalOf<Backdrop> { error("Missing backdrop") }
 
 @Composable
@@ -135,6 +145,7 @@ private fun Modifier.optics(radius: Dp, point: () -> Offset = { Offset.Zero }, s
     val shader = remember { runCatching { RuntimeShader(LENS) }.getOrNull() } ?: return fallback()
     var origin by remember { mutableStateOf(Offset.Zero) }
     return onGloballyPositioned { origin = it.positionInRoot() }.drawWithCache {
+        shader.setInputShader("cover",scene.ambient)
         shader.setFloatUniform("screen",floatArrayOf(scene.size.width.toFloat(),scene.size.height.toFloat()))
         shader.setFloatUniform("offsetPx",floatArrayOf(origin.x,origin.y))
         shader.setFloatUniform("extent",floatArrayOf(size.width,size.height))
@@ -156,6 +167,7 @@ private fun Modifier.optics(radius: Dp, point: () -> Offset = { Offset.Zero }, s
 
 // Sample the same continuous backdrop in screen space under each curved lens.
 private const val LENS = """
+uniform shader cover;
 uniform float2 screen;
 uniform float2 offsetPx;
 uniform float2 extent;
@@ -170,22 +182,26 @@ uniform float3 finger;
 float falloff(float exponent) { return exp(max(-16., exponent)); }
 float3 field(float2 p) {
     float2 uv = p/max(screen,float2(1.));
-    float2 a = uv - float2(.13,.21);
-    float2 b = uv - float2(.96,.85);
-    float wave = uv.y - .83 + .115*sin(uv.x*4.3 + .35);
-    float arc = uv.y - .32 - .13*cos(uv.x*3.7);
-    float crest = uv.y - .10 - .072*sin(uv.x*4.2 + .7);
-    float2 blend = smoothstep(float2(.04),float2(.96),uv);
-    float3 hue = mix(tone0,tone1,blend.x);
-    float3 ice = mix(tone2,tone3,blend.x);
-    float3 veil = mix(hue,ice,blend.y);
-    return float3(.027,.033,.066) + veil*.15 + hue*.36*falloff(-5.5*dot(a,a))
-        + ice*.28*falloff(-6.*dot(b,b))
-        + hue*.22*falloff(-72.*wave*wave)
-        + ice*.31*falloff(-1350.*wave*wave)
-        + tone1*.26*falloff(-250.*arc*arc)
-        + tone3*.15*falloff(-550.*crest*crest)
-        + tone2*.10*falloff(-2100.*(crest-.015)*(crest-.015));
+    float2 a = uv - float2(.04,.07);
+    float2 b = uv - float2(.95,.30);
+    float2 u = smoothstep(float2(0.),float2(1.),uv);
+    float3 sky = mix(tone0,tone1,u.x);
+    float3 ocean = mix(tone2,tone3,u.x);
+    float3 tint = mix(sky,ocean,u.y);
+    float3 image = cover.eval(uv*float2(8.,12.)+float2(3.,1.)).rgb;
+    float ribbon = uv.y - .73 - .107*cos(uv.x*3.72 + .31);
+    float crest = uv.y - .02 - .20*sin(uv.x*2.9 + .61);
+    float shine = .12 + .60*smoothstep(.25,.93,uv.x);
+    float3 light = mix(float3(.44,.32,1.), float3(.22,.89,1.),u.x);
+    float3 base = float3(.024,.032,.080) + tint*.12 + image*.28;
+    base += tone0*.41*falloff(-9.*dot(a,a)) + tone1*.31*falloff(-7.*dot(b,b));
+    base += sky*.30*falloff(-97.*crest*crest);
+    base += light*shine*(.19*falloff(-900.*crest*crest)+.31*falloff(-9300.*crest*crest));
+    base += ocean*.42*falloff(-47.*ribbon*ribbon);
+    float fold = ribbon-.016*sin(3.2*uv.x);
+    base += light*(.16*falloff(-620.*fold*fold)+.22*falloff(-6300.*fold*fold));
+    base += tone2*.20*falloff(-10.*dot(uv-float2(.1,1.),uv-float2(.1,1.)));
+    return base;
 }
 half4 main(float2 p) {
     float2 world = p+offsetPx;
@@ -197,9 +213,9 @@ half4 main(float2 p) {
     float2 v = max(q,float2(0.));
     float d = max(0.,r-length(v)-min(max(q.x,q.y),0.));
     float2 n = sign(local)*v/max(length(v),.01);
-    float bevel = min(15.*pixel,r*.85);
+    float bevel = min(13.*pixel,r*.86);
     float slope = 1.-smoothstep(0.,bevel,d);
-    float2 bent = world-local*.035-n*bevel*1.12*slope;
+    float2 bent = world-local*.06-n*bevel*.85*slope;
     float glow = 0.;
     if (finger.z > .001) {
         float2 delta = p-finger.xy;
@@ -216,10 +232,10 @@ half4 main(float2 p) {
     float facing = dot(n,float2(-.56,-.828));
     float glint = pow(abs(facing),6.);
     float depth = d/pixel;
-    float rim = (.14+.62*glint)*falloff(-depth*1.55);
-    float inner = .13*glint*falloff(-.25*(depth-3.)*(depth-3.));
-    float wash = .048 + .032*(1.-p.y/max(extent.y,1.));
-    c = c*.63 + float3(.84,.91,1.)*wash;
+    float rim = (.14+.76*glint)*falloff(-depth*1.29);
+    float inner = .19*glint*falloff(-.23*(depth-3.2)*(depth-3.2));
+    float wash = .036 + .085*(1.-p.y/max(extent.y,1.));
+    c = c*.74 + float3(.84,.91,1.)*wash;
     c += glow*slope*.62+rim+inner+slope*(.034+.074*facing);
     return half4(clamp(c,0.,1.),1.);
 }

@@ -116,12 +116,12 @@ private fun ListeningCard(song: Track?, playing: Boolean, action: () -> Unit) {
 @Composable
 private fun LibraryTabs(scene: DockScene, tab: Int, titles: List<String>, select: (Int) -> Unit) {
     val icons = listOf(Icons.Rounded.Home, Icons.Rounded.Search, Icons.Rounded.LibraryMusic)
-    DockGlass(scene, Modifier.fillMaxWidth().padding(bottom = 9.dp), 32.dp) {
+    DockGlass(scene, Modifier.fillMaxWidth().padding(bottom = 10.dp), 36.dp) {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(5.dp)) {
             val width = maxWidth / titles.size
             val position by animateDpAsState(width * tab,
                 animationSpec = spring(dampingRatio = .79f, stiffness = 420f), label = "Library tab")
-            val capsule = RoundedCornerShape(27.dp)
+            val capsule = RoundedCornerShape(32.dp)
             Box(Modifier.matchParentSize()) {
                 Box(Modifier.offset { IntOffset(position.roundToPx(), 0) }
                     .width(width).fillMaxHeight().graphicsLayer {
@@ -131,19 +131,19 @@ private fun LibraryTabs(scene: DockScene, tab: Int, titles: List<String>, select
                         scaleY = 1f - .07f * stretch
                     }.clip(capsule)
                     .background(Brush.verticalGradient(
-                        0f to Color.White.copy(.32f), .17f to mint.copy(.19f),
-                        .63f to mint.copy(.09f), 1f to mint.copy(.22f)))
+                        0f to Color.White.copy(.68f), .18f to Color.White.copy(.27f),
+                        .66f to Color.White.copy(.13f), 1f to mint.copy(.34f)))
                     .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(.82f),
                         mint.copy(.12f), mint.copy(.58f))), capsule))
             }
             Row(Modifier.fillMaxWidth().selectableGroup()) {
                 titles.forEachIndexed { index, title ->
-                    val tint = if (tab == index) mint else Color.White
+                    val tint = if (tab == index) Color(0xffcbfff9) else Color.White.copy(.89f)
                     Column(Modifier.weight(1f).clip(capsule)
                         .selectable(selected = index == tab, role = Role.Tab, onClick = { select(index) })
                         .heightIn(min = 48.dp).padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(icons[index], null, Modifier.size(22.dp).glyphContrast(), tint = tint)
+                        Icon(icons[index], null, Modifier.size(23.dp).glyphContrast(), tint = tint)
                         Text(title, Modifier.labelContrast(), style = TextStyle(shadow = Shadow(Color.Black.copy(.70f), blurRadius = 4f)), color = tint, fontWeight = FontWeight.SemiBold,
                             fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -168,13 +168,9 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         }
     }
     val add: () -> Unit = { picker.launch(arrayOf("audio/*")) }
-    val sources = listOf(YT_TAB,"Việt mới","BXH VN","Audius","Archive","SoundCloud",LOCAL_SOURCE)
-    var service by rememberSaveable { mutableStateOf("Việt mới") }
+    val sources = listOf(ALL_MUSIC,"Việt mới",HEAR,"Audius",OPEN_AUDIO,LIVE,"Archive",LOCAL_SOURCE,"BXH VN",YT_TAB,"SoundCloud")
+    var service by rememberSaveable { mutableStateOf(ALL_MUSIC) }
     val onlineStates = rememberSaveableStateHolder()
-    val chipScroll = rememberScrollState()
-    LaunchedEffect(tab,service) {
-        if(tab==1 && (service=="Việt mới" || service==YT_TAB)) chipScroll.scrollTo(0)
-    }
     val focus = LocalFocusManager.current
     val homeState = rememberLazyListState()
     val searchState = rememberLazyListState()
@@ -217,21 +213,26 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal=18.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
-            Text(if(tab==0) "Liquid" else titles[tab],Modifier.weight(1f),fontSize=28.sp,
-                fontWeight=FontWeight.Bold,letterSpacing=(-1).sp,color=Color.White)
-            if (tab == 0) {
-                Glass(Modifier.height(46.dp),23.dp) {
-                    Row(Modifier.fillMaxHeight().clickable(role = Role.Button) {
-                        service = YT_TAB
-                        query = ""
-                        tab = 1
-                    }.padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.PlayCircle, null, Modifier.size(20.dp), tint=Color(0xFFFF8C9F))
-                        Spacer(Modifier.width(6.dp))
-                        Text(YT_TAB,fontSize=14.sp,fontWeight=FontWeight.SemiBold,color=Color.White)
+            if (tab==0) {
+                Row(Modifier.width(33.dp).height(34.dp),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(3.dp)) {
+                    listOf(14,26,33,21,11).forEachIndexed { i,h ->
+                        Box(Modifier.width(3.5.dp).height(h.dp)
+                            .background(lerp(Color(0xff75f5ed),Color(0xffacafff),i*.25f),CircleShape))
                     }
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(9.dp))
+            }
+            Text(if(tab==0) "Liquid" else titles[tab],Modifier.weight(1f),fontSize=31.sp,
+                fontWeight=FontWeight.Bold,letterSpacing=(-1.35).sp,color=Color.White,
+                maxLines=1,overflow=TextOverflow.Ellipsis)
+            if(tab==0) {
+                Glass(Modifier.size(48.dp),24.dp) {
+                    IconButton(onClick={ service=ALL_MUSIC;query="";tab=1 }) {
+                        Icon(Icons.Rounded.Search,"Tìm nhanh",tint=Color.White)
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
             }
             Glass(Modifier.size(48.dp),24.dp) {
                 IconButton(onClick=add) { Icon(Icons.Rounded.Add,"Thêm nhạc",tint=Color.White) }
@@ -262,22 +263,9 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
                 }
             }
         }
-        if (tab == 1) Row(Modifier.fillMaxWidth().horizontalScroll(chipScroll).selectableGroup()
-            .padding(vertical=5.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
-            sources.forEach { source ->
-                val active = source == service
-                Box(Modifier.heightIn(min=48.dp).selectable(active,role=Role.Tab) {
-                    service=source
-                    focus.clearFocus()
-                },contentAlignment=Alignment.Center) {
-                    Text(source,Modifier.clip(CircleShape)
-                        .background(if(active) mint else Color.White.copy(alpha=.08f))
-                        .border(1.dp,if(active) mint else Color.White.copy(alpha=.13f),CircleShape)
-                        .padding(horizontal=15.dp,vertical=9.dp),
-                        color=if(active) Color(0xFF10262B) else Color.White,
-                        fontWeight=FontWeight.SemiBold,fontSize=13.sp,maxLines=1)
-                }
-            }
+        if (tab == 1) Sources(service,sources) { chosen ->
+            if (query.contains("://") && chosen != YT_TAB) query=""
+            service=chosen
         }
         ListWithDock(Modifier.weight(1f).fillMaxWidth(), list = { inset ->
         if (tab == 1 && !localSearch) {
@@ -287,11 +275,14 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
                         Online(service, query, Modifier.fillMaxSize(), engine, ui, onExpand, inset)
                     }
                     when (service) {
-                        YT_TAB -> if (remote != null) RemotePanel(remote, query, inset)
+                        YT_TAB -> if (remote != null) RemotePanel(remote, query, inset) { title ->
+                            query=title
+                            service=ALL_MUSIC
+                        }
                         "SoundCloud" -> SoundCloudGate(engine, inset) { panel() }
                         "BXH VN" -> VnCharts(query, ui, engine, onExpand, inset) { title ->
                             query = title
-                            service = "Audius"
+                            service = ALL_MUSIC
                         }
                         else -> panel()
                     }
@@ -306,7 +297,12 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         key(tab) {
             LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=listState,contentPadding=PaddingValues(top=4.dp,bottom=inset+14.dp)) {
                 if(tab==0) item(key="vietnam-shelf") {
-                    VietnamShelf(ui,engine,onExpand) {
+                    VietnamShelf(ui,engine,onExpand,quick={ chosen ->
+                        service=chosen
+                        query=""
+                        onlineStates.removeState(chosen)
+                        tab=1
+                    }) {
                         service="Việt mới"
                         query=""
                         onlineStates.removeState("Việt mới")

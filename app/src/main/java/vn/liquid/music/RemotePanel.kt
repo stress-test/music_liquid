@@ -100,7 +100,7 @@ private fun ConnectionCard(remote: YtRemote) {
 }
 
 @Composable
-internal fun RemotePanel(remote: YtRemote, query: String, inset: Dp) {
+internal fun RemotePanel(remote: YtRemote, query: String, inset: Dp, alternative:(String)->Unit) {
     val s = remote.state
     val term = query.trim().take(200)
     val link = remember(term) { songLink(term) }
@@ -135,6 +135,14 @@ internal fun RemotePanel(remote: YtRemote, query: String, inset: Dp) {
     LazyColumn(Modifier.fillMaxSize(), state=list, contentPadding=PaddingValues(bottom=inset+14.dp),
         verticalArrangement=Arrangement.spacedBy(7.dp)) {
         item("device") { ConnectionCard(remote) }
+        if (link==null && !invalid) item("other-sources") {
+            OutlinedButton(onClick={focus.clearFocus(); alternative(term)},
+                modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) {
+                Icon(Icons.Rounded.ManageSearch,null)
+                Spacer(Modifier.width(8.dp))
+                Text(if(term.isBlank()) "Nghe từ nguồn khác" else "Tìm bản phát trong Liquid")
+            }
+        }
         if (term.isNotEmpty()) item("query") {
             if (invalid) Text("Dán liên kết bài hát YouTube Music hoặc nhập tên bài.",color=shell)
             else Button(onClick={ request(Pick(term,uri=link)) }, modifier=Modifier.fillMaxWidth().heightIn(min=50.dp),
@@ -171,8 +179,8 @@ internal fun RemotePanel(remote: YtRemote, query: String, inset: Dp) {
             }
             items(matches) { chartSong ->
                 val pick=Pick(chartSong.title,chartSong.artist)
-                SongChoice(pick, ready && (s.supports(PS.ACTION_PLAY_FROM_SEARCH) ||
-                    queueMatch(pick,s.queue)!=null),request, day=chartSong.day)
+                val supported=ready && (s.supports(PS.ACTION_PLAY_FROM_SEARCH) || queueMatch(pick,s.queue)!=null)
+                SongChoice(pick, supported,request, day=chartSong.day, alternative={ alternative(pick.title) })
             }
         }
     }
@@ -183,7 +191,7 @@ internal fun RemotePanel(remote: YtRemote, query: String, inset: Dp) {
 }
 
 @Composable private fun SongChoice(song: Pick, ready: Boolean, request: (Pick)->Unit,
-    active: Boolean=false, day: String?=null) {
+    active: Boolean=false, day: String?=null, alternative:(()->Unit)?=null) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp))
         .background(if (active) foam.copy(.14f) else Color.White.copy(.062f))
         .clickable(enabled=ready,role=Role.Button,onClickLabel="Yêu cầu YouTube Music phát") { request(song) }
@@ -200,7 +208,10 @@ internal fun RemotePanel(remote: YtRemote, query: String, inset: Dp) {
                 maxLines=2,overflow=TextOverflow.Ellipsis)
             if (song.artist.isNotBlank()) Text(song.artist,color=secondary,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
-        Icon(when { !ready -> Icons.Rounded.MusicNote; active -> Icons.Rounded.GraphicEq
+        if (alternative!=null) IconButton(onClick=alternative) {
+            Icon(Icons.Rounded.ManageSearch,"Tìm bản phát trong Liquid",tint=foam)
+        }
+        if (ready || alternative==null) Icon(when { !ready -> Icons.Rounded.MusicNote; active -> Icons.Rounded.GraphicEq
             else -> Icons.Rounded.PlayCircle },null,Modifier.size(27.dp),tint=if(ready) foam else secondary.copy(.43f))
     }
 }

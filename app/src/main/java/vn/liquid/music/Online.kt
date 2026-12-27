@@ -28,6 +28,7 @@ fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:Mus
     var newest by remember(source,term) { mutableStateOf(false) }
     val effective = if(source=="Audius" && newest) "Việt mới" else source
     val byDate = effective=="Việt mới"
+    val unified = effective==ALL_MUSIC
     val list = key(effective,term) { rememberLazyListState() }
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val accent = Color(0xFFB1FCE3)
@@ -35,9 +36,25 @@ fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:Mus
     var attempt by remember(effective,term) { mutableIntStateOf(0) }
     var results by remember(effective,term,attempt) { mutableStateOf<List<Track>?>(null) }
     var failed by remember(effective,term,attempt) { mutableStateOf(false) }
+    var pending by remember(effective,term,attempt) { mutableStateOf(false) }
+    var offline by remember(effective,term,attempt) { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(effective,term,attempt) {
         if(term.isNotEmpty() && attempt==0) delay(420)
         try {
+            if (term.contains("://")) {
+                results=emptyList()
+                return@LaunchedEffect
+            }
+            if (unified) {
+                pending=true
+                searchAll(context,term,attempt>0) { rows, unavailable, done ->
+                    if (rows.isNotEmpty() || done) results=rows
+                    offline=unavailable
+                    pending=!done
+                    failed=done && rows.isEmpty() && unavailable.isNotEmpty()
+                }
+                return@LaunchedEffect
+            }
             val found = withContext(Dispatchers.IO) { searchNative(context, effective, term, forceRefresh = attempt>0) }
             ensureActive()
             results = found
@@ -51,12 +68,17 @@ fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:Mus
         Row(Modifier.fillMaxWidth().padding(bottom=6.dp),verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(when {
+                    source==LIVE -> "Radio Việt Nam"
                     source=="Việt mới" -> "Nhạc Việt mới"
+                    unified && term.isBlank() -> "Nghe ngay"
                     term.isEmpty() -> "Gợi ý nghe nhạc"
                     else -> "Kết quả trực tuyến"
                 },fontWeight=FontWeight.Bold,fontSize=19.sp,color=Color.White)
                 Text(when {
-                    byDate -> "Theo ngày trên Audius"
+                    offline.isNotEmpty() -> "Chưa kết nối được "+offline.joinToString(", ")
+                    unified -> "Audius · HearThis · Open.audio"
+                    byDate -> if(term.isBlank()) "Audius · HearThis" else "Theo ngày trên Audius"
+                    source==LIVE -> "Radio Browser · Trực tiếp"
                     source=="Archive" -> "Internet Archive  ·  Bản thu gắn nhãn CC0"
                     else -> source
                 },color=muted,fontSize=12.sp)
@@ -72,6 +94,7 @@ fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:Mus
                 Icon(Icons.Rounded.Refresh,"Làm mới",tint=if(failed || results!=null) accent else muted)
             }
         }
+        if (pending && !results.isNullOrEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp),color=accent)
         val songs = results
         if(songs.isNullOrEmpty()) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top=16.dp, bottom=dockInset + 16.dp),
@@ -101,18 +124,18 @@ fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:Mus
                         Icon(Icons.Rounded.Search,null,Modifier.size(34.dp),tint=accent)
                         Text(if(term.isBlank()) "Chưa có gợi ý" else "Không tìm thấy bản thu",
                             color=Color.White,modifier=Modifier.padding(top=10.dp))
-                        Text("Thử nhập tên bài hát hoặc nghệ sĩ khác.",color=muted,fontSize=13.sp)
+                        Text(if (source==LIVE) "Thử tên đài khác, ví dụ VOV3." else "Thử nhập tên bài hát hoặc nghệ sĩ khác.",color=muted,fontSize=13.sp)
                     }
                 }
             }
         } else key(term,attempt) {
             LazyColumn(Modifier.fillMaxSize(),state=list,contentPadding=PaddingValues(bottom=dockInset + 12.dp)) {
-                itemsIndexed(songs) { index,song ->
+                itemsIndexed(songs,key={_,song -> song.id}) { index,song ->
                     val top = index==0
                     val active = song.id==ui.current?.id
                     val hue = (index*47f+160f)%360f
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                        .background(if(top) Brush.linearGradient(listOf(Color(0xFF413969),Color(0xFF164447)))
+                        .background(if(top) Brush.linearGradient(listOf(Color(0x693A5B8A),Color(0x5955557B)))
                             else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent)))
                         .background(if(active) accent.copy(alpha=.1f) else Color.Transparent)
                         .clickable { focus.clearFocus(); if(!active) engine.playOnline(songs,song) else if(!ui.playing) engine.toggle(); onExpand() }
@@ -122,17 +145,17 @@ fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:Mus
                             Brush.linearGradient(listOf(Color.hsv(hue,.56f,.75f),Color.hsv((hue+58)%360,.67f,.37f)))),
                             contentAlignment=Alignment.Center) {
                             CoverArt(song,Modifier.fillMaxSize()) {
-                                Icon(Icons.Rounded.Album,null,Modifier.size(30.dp),tint=Color.White.copy(alpha=.85f))
+                                Icon(if (song.live) Icons.Rounded.Radio else Icons.Rounded.Album,null,Modifier.size(30.dp),tint=Color.White.copy(alpha=.85f))
                             }
                         }
                         Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
-                            if(top) Text(if(byDate) "MỚI NHẤT" else if(term.isBlank()) "NỔI BẬT" else "KẾT QUẢ HÀNG ĐẦU",
+                            if(top || unified || byDate) Text(if(song.live) "TRỰC TIẾP" else song.sourceName,
                                 color=accent,fontSize=10.sp,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
                             Text(song.title,color=if(active) accent else Color.White,fontWeight=FontWeight.SemiBold,
                                 fontSize=if(top) 18.sp else 15.sp,maxLines=if(top) 2 else 1,overflow=TextOverflow.Ellipsis)
                             Text(song.artist.ifBlank { "Chưa rõ nghệ sĩ" },color=muted,fontSize=13.sp,
                                 maxLines=1,overflow=TextOverflow.Ellipsis)
-                            if(byDate) song.releaseDay?.takeIf { it.length==10 }?.let { day ->
+                            if(byDate || unified) song.releaseDay?.takeIf { it.length==10 }?.let { day ->
                                 Text("${day.takeLast(2)}/${day.substring(5,7)}/${day.take(4)}",
                                     color=accent,fontSize=12.sp)
                             }
@@ -141,7 +164,7 @@ fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:Mus
                         Icon(if(active && ui.playing) Icons.Rounded.GraphicEq else Icons.Rounded.PlayCircle,
                             "Phát trực tuyến",Modifier.size(if(top) 32.dp else 26.dp),tint=if(active || top) accent else muted)
                         if (!active && !ui.shuffle && source!="SoundCloud" && ui.current?.let {
-                                it.id.startsWith(AUDIO) || it.id.startsWith("https://archive.org/")
+                                isOnlineId(it.id) && !it.id.startsWith(CLOUD) && !it.live && !song.live
                             } == true) {
                             IconButton(onClick = {
                                 val ok = engine.playNext(song)

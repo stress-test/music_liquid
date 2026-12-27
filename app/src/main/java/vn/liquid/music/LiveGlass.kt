@@ -84,7 +84,7 @@ internal fun DockGlass(
         LensSurface(scene, radius)
         Box(Modifier.matchParentSize().drawBehind {
             if (glint.value > .001f) {
-                val r = 88.dp.toPx()
+                val r = 108.dp.toPx()
                 drawCircle(Brush.radialGradient(listOf(Color.White.copy(glint.value),
                     Color.Transparent), touch, r), r, touch)
             }
@@ -100,18 +100,18 @@ private fun BoxScope.LensSurface(scene: DockScene, radius: Dp) {
     val density = LocalDensity.current.density
     val effect = remember(bounds, density, radius) {
         if (bounds.width <= 0 || bounds.height <= 0 || Build.VERSION.SDK_INT < 31) null
-        else if (Build.VERSION.SDK_INT < 33) BlurEffect(3.6f * density, 3.6f * density, TileMode.Clamp)
+        else if (Build.VERSION.SDK_INT < 33) BlurEffect(6.2f * density, 6.2f * density, TileMode.Clamp)
         else runCatching {
             val lens = android.graphics.RuntimeShader(LIVE_LENS)
             lens.setFloatUniform("extent", floatArrayOf(bounds.width.toFloat(), bounds.height.toFloat()))
             lens.setFloatUniform("radius", floatArrayOf(radius.value * density))
             lens.setFloatUniform("dp", floatArrayOf(density))
             // Blur only this cropped copy of the background, never the controls or the full screen.
-            val frost = android.graphics.RenderEffect.createBlurEffect(3.25f * density, 3.25f * density,
+            val frost = android.graphics.RenderEffect.createBlurEffect(5.6f * density, 5.6f * density,
                 android.graphics.Shader.TileMode.CLAMP)
             val refraction = android.graphics.RenderEffect.createRuntimeShaderEffect(lens, "source")
             android.graphics.RenderEffect.createChainEffect(refraction, frost).asComposeRenderEffect()
-        }.getOrElse { BlurEffect(3.6f * density, 3.6f * density, TileMode.Clamp) }
+        }.getOrElse { BlurEffect(6.2f * density, 6.2f * density, TileMode.Clamp) }
     }
     // Below API 31, or while measuring, keep the actual list visible through the glass.
     if (effect == null) {
@@ -147,15 +147,15 @@ half4 main(float2 p) {
     float depth = max(0.,r-length(arc)-min(max(q.x,q.y),0.))/dp;
     float2 n = sign(v)*arc/max(length(arc),.001);
     // Keep the sampling map monotone. At its steepest point the derivative of
-    // smoothstep is 1.5 / band. A 0.34 band displacement avoids folded text.
-    float band = max(.01,min(16.,.8*r/dp));
+    // smoothstep is 1.5 / band. A 0.52 band displacement avoids folded text.
+    float band = max(.01,min(18.,.86*r/dp));
     float edge = 1.-smoothstep(0.,band,depth);
-    float2 uv = p - v*float2(.014,.038) - n*(edge*dp*.34*band);
+    float2 uv = p - v*float2(.030,.065) - n*(edge*dp*.52*band);
     // Keep covers distinct and soften the lettering passing beneath the title.
     float reading = smoothstep(44.,72.,p.x/dp) * (1.-smoothstep(.62,.86,p.x/extent.x));
     float3 c = source.eval(uv).rgb;
     if (edge > .01) {
-        float2 split = n*dp*edge*.28;
+        float2 split = n*dp*edge*.82;
         c.r = mix(c.r,source.eval(uv-split).r,.52);
         c.b = mix(c.b,source.eval(uv+split).b,.52);
     }
@@ -167,9 +167,12 @@ half4 main(float2 p) {
     c *= 1. - reading * .22 * smoothstep(.35,.80,luma);
     float light = dot(n,float2(-.48,-.877));
     float glint = pow(abs(light),6.);
-    float lip = exp(max(-16., -depth*1.42))*(.20+.60*glint);
+    float lip = exp(max(-16., -depth*1.14))*(.12+.73*glint);
     float line = (depth-2.7)*.85;
-    float inner = .105*exp(max(-16., -line*line))*glint;
+    float inner = .145*exp(max(-16., -line*line))*glint;
+    float shine = .035+.05*(1.-p.y/extent.y);
+    c += float3(.71,.86,1.)*shine;
+    c += float3(.48,.86,1.)*.11*edge*max(0.,-light);
     c += float3(.014,.019,.024) + lip + inner + .05*edge*light;
     return half4(clamp(c,0.,1.),1.);
 }

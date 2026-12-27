@@ -60,6 +60,11 @@ internal fun orderFeed(tracks: List<Track>, term: String): List<Track> {
 internal suspend fun latestVietnam(term: String): List<Track> = coroutineScope {
     val queries = if (term.isBlank()) listOf("Vietnamese","Nhạc Việt","Vpop","remix Việt").map { it to true }
         else listOf(term to true, term to false)
+    val community = if (term.isEmpty()) async(Dispatchers.IO) {
+        try { searchHear("Vpop").filter { vietLetters.containsMatchIn(canonical(it.title)) } }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { null }
+    } else null
     val pages = queries.map { (text, recent) ->
         async(Dispatchers.IO) {
             val sort = if (recent) "&sort_method=recent" else ""
@@ -70,8 +75,9 @@ internal suspend fun latestVietnam(term: String): List<Track> = coroutineScope {
               catch (_: JSONException) { null }
         }
     }.awaitAll().filterNotNull()
-    if (pages.isEmpty()) throw IOException("No catalog response")
-    orderFeed(pages.flatten(),term)
+    val others=community?.await()
+    if (pages.isEmpty() && others==null) throw IOException("No catalog response")
+    orderFeed(pages.flatten()+others.orEmpty(),term)
 }
 
 data class ChartSong(val title: String, val artist: String, val day: String, val rank: Int)

@@ -114,7 +114,7 @@ fun VnCharts(query:String, ui:MusicUi, engine:Engine, onExpand:()->Unit, inset:a
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(date,color=chartMuted,fontSize=12.sp)
-                                if(match==null) Text("Chỉ tra cứu",color=chartMuted,fontSize=12.sp)
+                                if(match==null) Text("Top 100 VN",color=chartMuted,fontSize=12.sp)
                             }
                             TextButton(onClick={
                                 focus.clearFocus()
@@ -126,7 +126,7 @@ fun VnCharts(query:String, ui:MusicUi, engine:Engine, onExpand:()->Unit, inset:a
                                 Icon(if(match!=null) Icons.Rounded.PlayArrow else Icons.Rounded.Search,
                                     null,Modifier.size(18.dp),tint=chartMint)
                                 Spacer(Modifier.width(4.dp))
-                                Text(if(match!=null) "Phát từ máy" else "Tìm trên Audius",color=chartMint,fontSize=13.sp)
+                                Text(if(match!=null) "Phát từ máy" else "Tìm bản phát",color=chartMint,fontSize=13.sp)
                             }
                         }
                     }

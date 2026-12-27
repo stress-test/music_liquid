@@ -263,7 +263,15 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
             if (track.sourceName.equals("SoundCloud", ignoreCase = true)) SourceCredit(track)
         }
         // A gesture started on the outgoing song must not seek the next one.
-        key(track?.id, duration > 0L, failure != null) {
+        if (track?.live==true) {
+            Row(Modifier.fillMaxWidth().padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).background(if(ui.playing) Color(0xFFFF8497) else pearl.copy(.42f), CircleShape))
+                Spacer(Modifier.width(9.dp))
+                Text(if(ui.playing) "TRỰC TIẾP" else "RADIO",fontSize=12.sp,letterSpacing=1.4.sp,color=pearl)
+                Spacer(Modifier.width(14.dp))
+                Box(Modifier.weight(1f).height(2.dp).background(Brush.horizontalGradient(listOf(sea,pearl.copy(.12f)))))
+            }
+        } else key(track?.id, duration > 0L, failure != null) {
             var preview by remember { mutableStateOf<Float?>(null) }
             val canSeek = track != null && duration > 0L && failure == null
             val position = if (online && duration == 0L) ui.position.coerceAtLeast(0L) else ui.position.coerceIn(0L, duration)

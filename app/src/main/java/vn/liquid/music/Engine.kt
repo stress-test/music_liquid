@@ -113,7 +113,7 @@ internal fun MusicUi.trackFor(id: String?, queueById: Map<String, Track>): Track
 
 private const val SC_API = "https://api.soundcloud.com/"
 private fun Track.item() = MediaItem.Builder().setMediaId(id).setUri(id)
-    .apply { if (id.startsWith(SC_API)) setMimeType(MimeTypes.APPLICATION_M3U8) }
+    .apply { if (id.startsWith(SC_API) || (live && id.endsWith("#hls"))) setMimeType(MimeTypes.APPLICATION_M3U8) }
     .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist)
         .setExtras(Bundle().apply {
             putString("cover", artworkUrl)
@@ -148,7 +148,7 @@ class PlaybackService : MediaSessionService() {
         player.currentMediaItem?.let { item ->
             val ended = player.playbackState == Player.STATE_ENDED
             edit.putString("lastTrack", item.mediaId)
-                .putLong("lastPosition", if (ended) 0L else player.currentPosition.coerceAtLeast(0L))
+                .putLong("lastPosition", if (ended || isStation(item.mediaId)) 0L else player.currentPosition.coerceAtLeast(0L))
         } ?: run {
             if (prefs.getString("lastTrack", null)?.startsWith(SC_API) == true &&
                 !prefs.contains("onlineQueue")) edit.remove("lastTrack").remove("lastPosition")
@@ -343,7 +343,8 @@ class Engine(application: Application) : AndroidViewModel(application) {
         val index = saved.indexOfFirst { it.id == id }
         if (index < 0) return
         online = saved
-        player.setMediaItems(saved.map { it.item() }, index, prefs.getLong("lastPosition", 0L).coerceAtLeast(0L))
+        player.setMediaItems(saved.map { it.item() }, index,
+            if (isStation(id)) C.TIME_UNSET else prefs.getLong("lastPosition", 0L).coerceAtLeast(0L))
     }
 
     fun playOnline(results: List<Track>, selected: Track) {
@@ -352,7 +353,7 @@ class Engine(application: Application) : AndroidViewModel(application) {
         online = (results + selected).filter { isOnlineId(it.id) && it.id.startsWith(SC_API) == selected.id.startsWith(SC_API) }.distinctBy { it.id }
         val index = online.indexOfFirst { it.id == selected.id }
         saveQueue(online)
-        player.setMediaItems(online.map { it.item() }, index, 0L)
+        player.setMediaItems(online.map { it.item() }, index, if(selected.live) C.TIME_UNSET else 0L)
         player.prepare()
         player.play()
         sync(true)
@@ -530,7 +531,12 @@ class Engine(application: Application) : AndroidViewModel(application) {
             player.playbackState != Player.STATE_ENDED && player.playerError == null) {
             player.pause()
         } else {
-            if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
+            val current = ui.value.current
+            if (player.playerError != null && current!=null) invalidateAddress(current.id)
+            if (current?.live==true) {
+                player.stop()
+                player.seekToDefaultPosition()
+            } else if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
             if (player.playbackState == Player.STATE_IDLE || player.playerError != null) player.prepare()
             player.play()
         }
@@ -560,6 +566,7 @@ class Engine(application: Application) : AndroidViewModel(application) {
     }
 
     fun seek(ms: Long) {
+        if (ui.value.current?.live == true) return
         val duration = ui.value.duration
         if (duration <= 0L) return
         controller?.seekTo(ms.coerceIn(0L, duration))
