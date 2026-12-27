@@ -1,14 +1,15 @@
-# Liquid Native · 0.6.0-test
+# Liquid Glass · 0.7.0-test
 
 Ứng dụng Android dùng Kotlin, Jetpack Compose và Media3. Tìm kiếm, hàng đợi, thanh phát nhỏ và màn hình phát đều nằm trong Liquid. Bản này đã bỏ WebView.
 
 ## Nghe thử
 
-Tải artifact **Luma-Android** tại [Android APK](https://github.com/stress-test/music_liquid/actions/workflows/android.yml), giải nén và cài app-debug.apk trên Android 8 trở lên. Gói thử nghiệm `vn.liquid.music.nativepreview` cài song song với Liquid 0.5 và có thư viện riêng. Khóa ký debug có thể thay đổi giữa các lần build.
+Tải artifact **Luma-Android** tại [Android APK](https://github.com/stress-test/music_liquid/actions/workflows/android.yml), giải nén và cài app-debug.apk trên Android 8 trở lên. Gói thử nghiệm `vn.liquid.music.glasspreview` cài song song với Liquid 0.6 và có thư viện riêng. Khóa ký debug có thể thay đổi giữa các lần build.
 
-1. Vào **Tìm kiếm** và chọn **Audius**. Khi ô tìm kiếm trống, Liquid đề xuất kết quả cho “Nhạc Việt”. Nhập tên bài hoặc nghệ sĩ để thay đổi danh sách.
+1. Chọn **Nhạc Việt mới** trên Trang chủ hoặc **Tìm kiếm → Việt mới**. Liquid gộp bốn truy vấn Audius, lọc bài công khai được phép phát, loại kết quả trùng và sắp theo ngày phát hành. Danh sách dựa trên tiêu đề và thẻ do người đăng cung cấp, có thể có bản phối hoặc thiếu bài mới. Nhập từ khóa để tìm theo ngày hoặc chuyển sang **Audius** để tìm rộng hơn.
 2. Chạm vào một bài để phát. Nút hàng đợi ở góc trên bên phải mở danh sách. Kéo xuống để thu nhỏ, chạm thanh phát để quay lại.
-3. Dùng **Archive** để thử các bản thu gắn CC0 hoặc **Trên máy** để nghe tệp đã chọn qua nút **+**.
+3. **BXH VN** dùng dữ liệu Top 100 Apple Music tại Việt Nam, sắp xếp theo ngày phát hành và giữ số hạng gốc. Chọn **Tìm trên Audius** để tự chọn bản thu. Nếu thư viện có đúng một tệp trùng cả tên bài và nghệ sĩ, nút **Phát từ máy** mở tệp đó. Không phát âm thanh từ Apple Music.
+4. Vuốt hàng chọn nguồn để xem thêm. Dùng **Archive** để thử các bản thu gắn CC0 hoặc **Trên máy** để nghe tệp đã chọn qua nút **+**.
 
 | Nguồn | Điều kiện |
 | --- | --- |
@@ -28,7 +29,8 @@ Dùng JDK 17, Android SDK 35 và Gradle 8.9. Chạy `gradle testDebugUnitTest as
 - **Home.kt và Online.kt** quản lý chọn nguồn, trạng thái tải, danh sách kết quả và mini player.
 - **Providers.kt và NativeArt.kt** lọc quyền phát, tải ảnh và phân giải nguồn được phép. Các đề xuất Audius và Archive được lưu tạm trong bộ nhớ tối đa 90 giây.
 - **Engine.kt và Player.kt** đồng bộ hàng đợi, tua, phát nền và chuyển bài với Media3.
-- **MainActivity.kt** tạo viền kính bằng AGSL trên Android 13 trở lên và chuyển sắc dự phòng cho máy cũ.
+- **Discovery.kt**, **VietnamShelf.kt** và **VnCharts.kt** xử lý ngày phát hành theo giờ Việt Nam, tìm kiếm và tra cứu bảng xếp hạng.
+- **MainActivity.kt** và **LiveGlass.kt** lấy màu ảnh bìa và tạo phản chiếu theo điểm chạm. Android 13 trở lên dùng AGSL để khúc xạ nội dung cuộn bên dưới thanh điều hướng và trình phát nhỏ. Android 12 dùng lớp mờ, máy cũ hơn dùng nền bán trong suốt.
 
 Thiết kế Android được viết riêng sau khi đối chiếu [Aeri / ytm-rs](https://github.com/grapedjuice/ytm-rs), nhất là cách trình bày kết quả trong `src/ui/pages.rs`, cách thay hàng đợi trong `src/ui/queue.rs` và cách giữ trạng thái phát trong `src/ui/playback.rs`. Không đóng gói mã chạy desktop của Aeri.
 
