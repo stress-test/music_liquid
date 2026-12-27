@@ -13,7 +13,10 @@ def find(label, wait=25):
     end=time.monotonic()+wait
     while time.monotonic() < end:
         try:
-            shell("uiautomator","dump","/sdcard/liquid.xml")
+            result=shell("uiautomator","dump","/sdcard/liquid.xml")
+            if "dumped" not in result:
+                time.sleep(1)
+                continue
             tree=ET.fromstring(shell("cat","/sdcard/liquid.xml"))
         except (ET.ParseError,subprocess.CalledProcessError):
             time.sleep(1)
@@ -62,10 +65,6 @@ try:
     tap("BXH VN")
     find("Tìm trên Audius",35)
     picture("chart")
-    # Swipe the service selector, independently of status bar height.
-    x,y,r,b=find("BXH VN")
-    shell("input","swipe","775",str((y+b)//2),"75",str((y+b)//2),"460")
-    time.sleep(1)
     tap("Audius")
     try:
         find("Phát trực tuyến",28)
@@ -73,6 +72,11 @@ try:
     except AssertionError:
         print("No live results on this network")
     picture("audius")
+    # A long press on a source can shift the strip. Scroll it after selecting Audius.
+    x,y,r,b=find("Audius")
+    for repeat in range(2):
+        shell("input","swipe","785",str((y+b)//2),"70",str((y+b)//2),"920")
+        time.sleep(2)
     tap("Archive")
     find("Phát trực tuyến")
     picture("archive")
