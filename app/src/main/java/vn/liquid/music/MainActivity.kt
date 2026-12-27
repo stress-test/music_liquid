@@ -197,15 +197,17 @@ float3 field(float2 p) {
     float crest = uv.y - .02 - .20*sin(uv.x*2.9 + .61);
     float shine = .12 + .60*smoothstep(.25,.93,uv.x);
     float3 light = mix(float3(.44,.32,1.), float3(.22,.89,1.),u.x);
-    float3 base = float3(.024,.032,.080) + tint*.12 + image*.28;
+    float3 base = float3(.024,.032,.080) + tint*.12 + image*.19;
     base += tone0*.41*falloff(-9.*dot(a,a)) + tone1*.31*falloff(-7.*dot(b,b));
     base += sky*.30*falloff(-97.*crest*crest);
     base += light*shine*(.19*falloff(-900.*crest*crest)+.31*falloff(-9300.*crest*crest));
-    base += ocean*.42*falloff(-47.*ribbon*ribbon);
+    base += ocean*.33*falloff(-47.*ribbon*ribbon);
     float fold = ribbon-.016*sin(3.2*uv.x);
-    base += light*(.16*falloff(-620.*fold*fold)+.22*falloff(-6300.*fold*fold));
+    base += light*(.12*falloff(-620.*fold*fold)+.19*falloff(-6300.*fold*fold));
     base += tone2*.20*falloff(-10.*dot(uv-float2(.1,1.),uv-float2(.1,1.)));
-    return base;
+    // Keep the wave visible through the lenses while protecting white text on light artwork.
+    float luminance = dot(base,float3(.2126,.7152,.0722));
+    return base * (1. - .41*smoothstep(.28,.88,luminance));
 }
 half4 main(float2 p) {
     float2 world = p+offsetPx;

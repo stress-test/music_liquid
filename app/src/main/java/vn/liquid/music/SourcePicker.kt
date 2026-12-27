@@ -60,9 +60,12 @@ internal fun Sources(service:String, sources:List<String>, select:(String)->Unit
         }
     }
     if(show) ModalBottomSheet(onDismissRequest={show=false},sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true),
-        containerColor=Color(0xff111626),scrimColor=Color(0x99050916)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal=18.dp).verticalScroll(rememberScrollState()),
+        containerColor=Color(0xff111626),dragHandle=null,scrimColor=Color(0x9f050916)) {
+        Column(Modifier.fillMaxWidth().dockWallpaper().background(Color(0x6510162b))
+            .padding(horizontal=18.dp).verticalScroll(rememberScrollState()),
             verticalArrangement=Arrangement.spacedBy(9.dp)) {
+            Box(Modifier.align(Alignment.CenterHorizontally).padding(top=13.dp,bottom=8.dp)
+                .width(36.dp).height(4.dp).background(white.copy(.52f),CircleShape))
             Text("Nguồn nhạc",color=white,fontWeight=FontWeight.Bold,fontSize=26.sp,letterSpacing=(-.8).sp)
             Text("Chọn nơi tìm bài hát hoặc nghe radio.",fontSize=14.sp,color=white.copy(.72f))
             sources.chunked(2).forEach { pair ->
@@ -71,16 +74,18 @@ internal fun Sources(service:String, sources:List<String>, select:(String)->Unit
                         val active=name==service
                         val color=tint(name)
                         val corners=RoundedCornerShape(22.dp)
-                        Row(Modifier.weight(1f).heightIn(min=65.dp).clip(corners)
-                            .background(Brush.linearGradient(listOf(color.copy(if(active) .25f else .10f),
-                                color.copy(if(active) .13f else .035f))))
-                            .border(1.dp,color.copy(if(active) .9f else .14f),corners)
+                        Glass(Modifier.weight(1f),22.dp) {
+                        Row(Modifier.fillMaxWidth().heightIn(min=65.dp).clip(corners)
+                            .background(Brush.verticalGradient(listOf(color.copy(if(active) .29f else .065f),
+                                if(active) color.copy(.18f) else Color(0x5011182b))))
+                            .border(1.dp,color.copy(if(active) .95f else .10f),corners)
                             .clickable(role=Role.Button) { show=false;select(name) }
                             .semantics { selected=active }.padding(12.dp),
                             verticalAlignment=Alignment.CenterVertically) {
-                            Icon(glyph(name),null,tint=color,modifier=Modifier.size(23.dp))
+                            Icon(if(active) Icons.Rounded.CheckCircle else glyph(name),null,tint=color,modifier=Modifier.size(23.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(name,color=white,fontWeight=FontWeight.SemiBold,fontSize=14.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                        }
                         }
                     }
                     if(pair.size==1) Spacer(Modifier.weight(1f))

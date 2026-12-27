@@ -275,7 +275,7 @@ fun Home(ui: MusicUi, engine: Engine, alternative:String?, handled:()->Unit, onE
             if ((query.contains("://") || query.startsWith("spotify:")) && service != chosen) query=""
             service=chosen
         }
-        ListWithDock(Modifier.weight(1f).fillMaxWidth(), list = { inset ->
+        ListWithDock(Modifier.weight(1f).fillMaxWidth(), fadeFoot=true, list = { inset ->
         if (tab == 1 && !localSearch) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 onlineStates.SaveableStateProvider(service) {

@@ -31,6 +31,7 @@ internal class DockScene(val layer: GraphicsLayer) {
 @Composable
 internal fun ListWithDock(
     modifier: Modifier,
+    fadeFoot: Boolean = false,
     list: @Composable ColumnScope.(bottomInset: Dp) -> Unit,
     dock: @Composable ColumnScope.(DockScene) -> Unit
 ) {
@@ -47,6 +48,19 @@ internal fun ListWithDock(
                     drawLayer(layer)
                 } else drawContent()
             }) { list(inset) }
+        // Fade the last line into the same wallpaper outside the dock, while both
+        // lenses keep sampling the unmodified display list captured above.
+        if (fadeFoot && inset>0.dp) {
+            val fade = remember { Brush.verticalGradient(0f to Color.Transparent,
+                .40f to Color.Black.copy(.68f), .77f to Color.Black) }
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .height(minOf(inset+20.dp,96.dp))
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(fade,blendMode=BlendMode.DstIn)
+                }.dockWallpaper())
+        }
         Column(Modifier.align(Alignment.BottomCenter).onSizeChanged { heightPx = it.height }) {
             dock(scene)
         }
