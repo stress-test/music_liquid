@@ -1,5 +1,5 @@
 """Exercise the installed APK through the accessibility hierarchy, without starting a network track."""
-import pathlib, re, subprocess, time, xml.etree.ElementTree as ET
+import hashlib, pathlib, re, subprocess, time, xml.etree.ElementTree as ET
 
 out = pathlib.Path("check")
 out.mkdir(exist_ok=True)
@@ -31,6 +31,7 @@ def tap(label):
     time.sleep(1)
 pkg="vn.liquid.music.glasspreview"
 try:
+    print("APK SHA256", hashlib.sha256(pathlib.Path("dist/app-debug.apk").read_bytes()).hexdigest())
     print(adb("install","-r","dist/app-debug.apk"))
     print(shell("am","start","-W","-n",pkg+"/vn.liquid.music.MainActivity"))
     time.sleep(3)
@@ -108,6 +109,10 @@ try:
     shell("input","swipe","475","1280","475","735","670")
     time.sleep(2)
     picture("scroll")
+    tap("Trang chủ")
+    find("Nhạc Việt mới")
+    time.sleep(6)
+    picture("listening")
     find("Bài tiếp")
     print("Dock remains available over scrolled catalog")
 finally:
