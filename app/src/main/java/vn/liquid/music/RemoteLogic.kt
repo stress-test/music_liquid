@@ -50,10 +50,15 @@ internal data class PendingPlay(val want: Pick, val before: Pick?, val wasPlayin
         val changed = now != before || !wasPlaying
         if (playing && changed && now != null && now.title.isNotBlank()) {
             val agrees = when {
-                want.queueId != null && now.queueId != null -> now.queueId == want.queueId
+                want.queueId != null && now.queueId != null ->
+                    now.queueId == want.queueId && now.title.equals(want.title,true)
                 want.mediaId != null && now.mediaId != null -> want.mediaId == now.mediaId
                 want.uri != null -> now.uri == want.uri || now.mediaId == want.uri.substringAfter("v=")
-                else -> foldWords(want.term).isNotEmpty() && now.matches(want.term)
+                else -> {
+                    val expected = foldWords(want.term)
+                    val words = foldWords(now.term).split(' ').toSet()
+                    expected.isNotEmpty() && expected.split(' ').all { it in words }
+                }
             }
             if (agrees) return RequestStatus.PLAYING
             if (expired && now != before) return RequestStatus.OTHER_TRACK

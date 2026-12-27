@@ -22,6 +22,7 @@ class TransportTest {
     private val context = runner.targetContext
     private lateinit var session: MediaSession
     private lateinit var remote: YtRemote
+    private var pausedSelection = false
     private val received = LinkedBlockingQueue<String>()
     private val flags = PS.ACTION_PLAY or PS.ACTION_PAUSE or PS.ACTION_PLAY_FROM_SEARCH or
         PS.ACTION_PLAY_FROM_MEDIA_ID or PS.ACTION_SEEK_TO or PS.ACTION_SKIP_TO_QUEUE_ITEM or
@@ -56,8 +57,11 @@ class TransportTest {
                 override fun onPlayFromMediaId(mediaId:String, extras:Bundle?) { received.add("id:$mediaId") }
                 override fun onPlayFromUri(uri:Uri, extras:Bundle?) { received.add("uri:$uri") }
                 override fun onPause(){ received.add("pause"); publish("Đang thử",false) }
-                override fun onPlay(){ received.add("play"); publish("Đang thử",true) }
-                override fun onSkipToQueueItem(id:Long){ received.add("queue:$id"); publish("Bài hai",true,id=id) }
+                override fun onPlay(){
+                    received.add("play")
+                    if(pausedSelection) publish("Bài hai",true,id=2) else publish("Đang thử",true)
+                }
+                override fun onSkipToQueueItem(id:Long){ received.add("queue:$id"); publish("Bài hai",!pausedSelection,id=id) }
                 override fun onSkipToNext(){ received.add("next") }
                 override fun onSkipToPrevious(){ received.add("previous") }
                 override fun onSeekTo(pos:Long){ received.add("seek:$pos") }
@@ -87,6 +91,29 @@ class TransportTest {
         }
         assertNull(received.poll(300,TimeUnit.MILLISECONDS))
     }
+    @Test fun findActiveSessionThroughAndroid() {
+        // Only the isolated CI emulator opts into this case. Never grant anything from the APK.
+        Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("checkAccess")=="true")
+        main {
+            remote.stop()
+            remote.start()
+        }
+        await { remote.state.access && remote.state.connected && remote.state.current?.title=="Đang thử" }
+        main { remote.toggle() }
+        expect("pause")
+        await { !remote.state.playing }
+    }
+
+    @Test fun selectedPausedQueueItemResumesOnlyOnce() {
+        main { pausedSelection=true; publish("Đang thử",false) }
+        await { !remote.state.playing }
+        main { remote.play(Pick("Bài hai")) }
+        expect("queue:2")
+        expect("play")
+        await { remote.state.playing && remote.state.current?.queueId==2L && !remote.busy }
+        assertNull(received.poll(300,TimeUnit.MILLISECONDS))
+    }
+
     @Test fun searchWaitsForCallback() {
         main { remote.play(Pick("Bản thử mới")) }
         expect("query:Bản thử mới")

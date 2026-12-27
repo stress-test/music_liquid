@@ -66,6 +66,7 @@ internal class YtRemote(context: Context, private val target: String = YT_PACKAG
     private var controller: MediaController? = null
     private var callback: MediaController.Callback? = null
     private var pending: PendingPlay? = null
+    private var canResumeSelection = false
     private var searchVersion = 0
     var state by mutableStateOf(RemoteState())
         private set
@@ -257,6 +258,15 @@ internal class YtRemote(context: Context, private val target: String = YT_PACKAG
                 return
             }
             val request = pending ?: return
+            // Some providers select a queue item but leave a paused session paused.
+            // Resume once, only for the exact item explicitly requested by this tap.
+            if (!expired && canResumeSelection && ps?.state == PS.STATE_PAUSED &&
+                current?.queueId != null && current.queueId == request.want.queueId &&
+                current.title.equals(request.want.title,true) && state.canToggle) {
+                canResumeSelection = false
+                send { play() }
+                return
+            }
             when (request.status(current,state.playing,expired)) {
                 RequestStatus.PLAYING -> finish("YouTube Music đã xác nhận phát bài.")
                 RequestStatus.OTHER_TRACK -> finish("Phiên đang phát một bài khác. Kiểm tra tên bài bên dưới.")
@@ -305,6 +315,7 @@ internal class YtRemote(context: Context, private val target: String = YT_PACKAG
     private fun finish(message: String) {
         handler.removeCallbacks(expiry)
         pending = null
+        canResumeSelection = false
         busy = false
         info = message
     }
@@ -350,6 +361,7 @@ internal class YtRemote(context: Context, private val target: String = YT_PACKAG
                 return
             }
         }
+        canResumeSelection = pick.queueId != null && state.supports(PS.ACTION_SKIP_TO_QUEUE_ITEM) && !state.playing
         pending = PendingPlay(pick,state.current,state.playing)
         busy = true
         info = "Đang chờ YouTube Music xác nhận…"
