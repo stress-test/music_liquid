@@ -168,12 +168,12 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         }
     }
     val add: () -> Unit = { picker.launch(arrayOf("audio/*")) }
-    val sources = listOf("Việt mới","BXH VN","Audius","Archive","SoundCloud",LOCAL_SOURCE)
+    val sources = listOf(YT_TAB,"Việt mới","BXH VN","Audius","Archive","SoundCloud",LOCAL_SOURCE)
     var service by rememberSaveable { mutableStateOf("Việt mới") }
     val onlineStates = rememberSaveableStateHolder()
     val chipScroll = rememberScrollState()
     LaunchedEffect(tab,service) {
-        if(tab==1 && service=="Việt mới") chipScroll.scrollTo(0)
+        if(tab==1 && (service=="Việt mới" || service==YT_TAB)) chipScroll.scrollTo(0)
     }
     val focus = LocalFocusManager.current
     val homeState = rememberLazyListState()
@@ -185,6 +185,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         else -> homeState
     }
     val localSearch = tab == 1 && service == LOCAL_SOURCE
+    val remote = if (tab == 1 && service == YT_TAB) rememberRemote() else null
     val tracks = ui.tracks
     val entries by key(tracks) {
         produceState<List<LibraryEntry>?>(if (tracks.isEmpty()) emptyList() else null) {
@@ -218,6 +219,20 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
             Text(if(tab==0) "Liquid" else titles[tab],Modifier.weight(1f),fontSize=28.sp,
                 fontWeight=FontWeight.Bold,letterSpacing=(-1).sp,color=Color.White)
+            if (tab == 0) {
+                Glass(Modifier.height(46.dp),23.dp) {
+                    Row(Modifier.fillMaxHeight().clickable(role = Role.Button) {
+                        service = YT_TAB
+                        query = ""
+                        tab = 1
+                    }.padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.PlayCircle, null, Modifier.size(20.dp), tint=Color(0xFFFF8C9F))
+                        Spacer(Modifier.width(6.dp))
+                        Text(YT_TAB,fontSize=14.sp,fontWeight=FontWeight.SemiBold,color=Color.White)
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+            }
             Glass(Modifier.size(48.dp),24.dp) {
                 IconButton(onClick=add) { Icon(Icons.Rounded.Add,"Thêm nhạc",tint=Color.White) }
             }
@@ -234,7 +249,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
                         singleLine=true,textStyle=TextStyle(color=Color.White,fontSize=16.sp),
                         cursorBrush=SolidColor(mint),decorationBox={ field ->
                             Box {
-                                if(query.isEmpty()) Text("Tên bài hát, nghệ sĩ",color=faded)
+                                if(query.isEmpty()) Text(if (remote == null) "Tên bài hát, nghệ sĩ" else "Bài hát, nghệ sĩ, liên kết",color=faded,maxLines=1,overflow=TextOverflow.Ellipsis)
                                 field()
                             }
                         })
@@ -272,6 +287,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
                         Online(service, query, Modifier.fillMaxSize(), engine, ui, onExpand, inset)
                     }
                     when (service) {
+                        YT_TAB -> if (remote != null) RemotePanel(remote, query, inset)
                         "SoundCloud" -> SoundCloudGate(engine, inset) { panel() }
                         "BXH VN" -> VnCharts(query, ui, engine, onExpand, inset) { title ->
                             query = title
@@ -347,7 +363,8 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         }
         }
         }) { scene ->
-            ui.current?.let { song ->
+            if (remote != null) RemoteDock(scene, remote)
+            else ui.current?.let { song ->
                 DockGlass(scene, Modifier.fillMaxWidth(), 24.dp) {
                     Column {
                         Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Mở trình phát", onClick = onExpand).padding(9.dp),

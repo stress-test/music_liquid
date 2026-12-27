@@ -151,7 +151,7 @@ fun Player(ui: MusicUi, engine: Engine, onCollapse: () -> Unit) {
 }
 
 @Composable
-private fun RecordSleeve(track: Track?, playing: Boolean, side: Dp) {
+internal fun RecordSleeve(track: Track?, playing: Boolean, side: Dp) {
     val zoom by animateFloatAsState(if (playing) 1f else .91f, tween(420), label = "sleeve")
     val corners = RoundedCornerShape(28.dp)
     Crossfade(track, modifier = Modifier.playerBounds(track?.id, true).size(side).scale(zoom).shadow(20.dp, corners)
