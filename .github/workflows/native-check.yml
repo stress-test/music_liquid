@@ -78,10 +78,10 @@ jobs:
           set -o pipefail
           # This newly created AVD has no accounts or personal notifications.
           test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = "1"
-          listener=vn.liquid.music.sessionpreview/vn.liquid.music.SessionAccess
+          listener=vn.liquid.music.prismpreview/vn.liquid.music.SessionAccess
           adb shell cmd notification allow_listener "$listener"
           sleep 2
-          adb shell am instrument -w -e checkAccess true vn.liquid.music.sessionpreview.test/androidx.test.runner.AndroidJUnitRunner | tee check/transport.txt
+          adb shell am instrument -w -e checkAccess true vn.liquid.music.prismpreview.test/androidx.test.runner.AndroidJUnitRunner | tee check/transport.txt
           adb shell cmd notification disallow_listener "$listener"
           grep -E '^OK \([1-9][0-9]* tests?\)' check/transport.txt
           python3 -u .github/scripts/native_smoke.py
