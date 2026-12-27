@@ -12,7 +12,15 @@ import androidx.media3.common.MimeTypes
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.util.LruCache
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.LongState
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.lifecycle.AndroidViewModel
+import kotlinx.coroutines.ensureActive
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -37,21 +45,71 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.util.concurrent.Executor
 
-data class Track(val id: String, val title: String, val artist: String, val art: Bitmap?,
-    val artworkUrl: String? = null, val permalink: String? = null)
+data class Track(
+    val id: String, val title: String, val artist: String,
+    private val initialArt: Bitmap?,
+    val artworkUrl: String? = null,
+    val permalink: String? = null,
+    val releaseDay: String? = null,
+    private val covers: Covers? = null
+) {
+    val art: Bitmap?
+        @Composable get() {
+            val source = covers ?: return initialArt
+            // A reused row must never inherit a pending or completed image for another URI.
+            val image = remember(id, source) { mutableStateOf(source.cached(id)) }
+            LaunchedEffect(id, source) {
+                if (image.value == null) image.value = source.load(id)
+            }
+            return image.value
+        }
+}
+
+class Covers(private val decode: (Uri) -> Bitmap?) {
+    private val cache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+    private val missing = LruCache<String, Boolean>(512)
+    private val decoding = Mutex()
+
+    fun cached(id: String): Bitmap? = cache.get(id)
+
+    suspend fun load(id: String): Bitmap? = withContext(Dispatchers.IO) {
+        decoding.withLock {
+            ensureActive()
+            cached(id)?.let { return@withLock it }
+            if (missing.get(id) == true) return@withLock null
+            val bitmap = decode(Uri.parse(id))
+            if (bitmap == null) missing.put(id, true) else cache.put(id, bitmap)
+            bitmap
+        }
+    }
+}
+
+data class ImportProgress(val done: Int = 0, val total: Int = 0, val failed: Int = 0) {
+    val active get() = done < total
+}
 
 data class MusicUi(
     val tracks: List<Track> = emptyList(),
     val current: Track? = null,
     val playing: Boolean = false,
-    val position: Long = 0,
+    private val clock: LongState = mutableLongStateOf(0L),
     val duration: Long = 0,
     val shuffle: Boolean = false,
     val repeat: Boolean = false,
     val buffering: Boolean = false,
     val error: String? = null,
     val queue: List<Track> = emptyList()
-)
+) {
+    val position: Long get() = clock.longValue
+}
+
+// Use the Media3 queue index even when the visible order is shuffled.
+internal fun MusicUi.trackFor(id: String?, queueById: Map<String, Track>): Track? {
+    if (id == null) return null
+    return queueById[id] ?: current?.takeIf { it.id == id }
+}
 
 private const val SC_API = "https://api.soundcloud.com/"
 private fun Track.item() = MediaItem.Builder().setMediaId(id).setUri(id)
@@ -60,10 +118,11 @@ private fun Track.item() = MediaItem.Builder().setMediaId(id).setUri(id)
         .setExtras(Bundle().apply {
             putString("cover", artworkUrl)
             putString("link", permalink)
+            putString("releaseDay", releaseDay)
         }).build()).build()
 private fun MediaItem.track() = Track(mediaId, mediaMetadata.title?.toString().orEmpty(),
     mediaMetadata.artist?.toString().orEmpty(), null, mediaMetadata.extras?.getString("cover"),
-    mediaMetadata.extras?.getString("link"))
+    mediaMetadata.extras?.getString("link"), mediaMetadata.extras?.getString("releaseDay"))
 
 private const val LIBRARY = "music_library"
 
@@ -145,7 +204,11 @@ class Engine(application: Application) : AndroidViewModel(application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val resolver = application.contentResolver
     private val prefs = application.getSharedPreferences(LIBRARY, 0)
-    private val mutable = MutableStateFlow(MusicUi())
+    private val clock = mutableLongStateOf(0L)
+    private val covers = Covers(::readCover)
+    private val progress = MutableStateFlow(ImportProgress())
+    val importProgress: StateFlow<ImportProgress> = progress
+    private val mutable = MutableStateFlow(MusicUi(clock = clock))
     val ui: StateFlow<MusicUi> = mutable
     private val imports = Mutex()
     private val connection = MediaController.Builder(
@@ -180,7 +243,7 @@ class Engine(application: Application) : AndroidViewModel(application) {
                 action?.invoke()
                 while (isActive) {
                     delay(250)
-                    if (player.isPlaying) sync()
+                    if (player.isPlaying) clock.longValue = player.currentPosition.coerceAtLeast(0L)
                 }
             }
         }, Executor { it.run() })
@@ -204,13 +267,18 @@ class Engine(application: Application) : AndroidViewModel(application) {
         val old = ui.value.tracks
         val known = old.mapTo(hashSetOf()) { it.id }
         val additions = withContext(Dispatchers.IO) {
-            var coverBudget = 64 - old.count { it.art != null }
-            uris.distinct().mapNotNull { uri ->
-                if (uri.scheme != "content" || uri.toString() in known) return@mapNotNull null
-                if (persist) runCatching {
+            val files = uris.distinct().filterNot { it.toString() in known }
+            var failed = 0
+            progress.value = ImportProgress(total = files.size)
+            files.mapIndexedNotNull { index, uri ->
+                ensureActive()
+                if (persist && uri.scheme == "content") runCatching {
                     resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                readTrack(uri, coverBudget > 0)?.also { if (it.art != null) coverBudget-- }
+                val track = if (uri.scheme == "content") readTrack(uri) else null
+                if (track == null) failed++
+                progress.value = ImportProgress(index + 1, files.size, failed)
+                track
             }
         }
         if (additions.isEmpty()) return
@@ -221,7 +289,17 @@ class Engine(application: Application) : AndroidViewModel(application) {
         sync(true)
     }
 
-    private fun readTrack(uri: Uri, withArt: Boolean): Track? = runCatching {
+    private fun readCover(uri: Uri): Bitmap? = runCatching {
+        val reader = MediaMetadataRetriever()
+        try {
+            reader.setDataSource(getApplication<Application>(), uri)
+            reader.embeddedPicture?.let(::thumbnail)
+        } finally {
+            reader.release()
+        }
+    }.getOrNull()
+
+    private fun readTrack(uri: Uri): Track? = runCatching {
         val reader = MediaMetadataRetriever()
         try {
             reader.setDataSource(getApplication<Application>(), uri)
@@ -233,8 +311,7 @@ class Engine(application: Application) : AndroidViewModel(application) {
             }.getOrNull() ?: "Không có tiêu đề"
             val artist = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
                 ?.takeIf { it.isNotBlank() } ?: "Chưa rõ nghệ sĩ"
-            val art = if (withArt) runCatching { reader.embeddedPicture?.let(::thumbnail) }.getOrNull() else null
-            Track(uri.toString(), title, artist, art)
+            Track(uri.toString(), title, artist, null, covers = covers)
         } finally {
             reader.release()
         }
@@ -259,8 +336,9 @@ class Engine(application: Application) : AndroidViewModel(application) {
             List(list.length()) {
                 val row = list.getJSONArray(it)
                 Track(row.getString(0), row.getString(1), row.getString(2), null,
-                    row.optString(3).takeIf { it.isNotBlank() }, row.optString(4).takeIf { it.isNotBlank() })
-            }.filter { isOnlineId(it.id) }
+                    row.optString(3).takeIf { it.isNotBlank() }, row.optString(4).takeIf { it.isNotBlank() },
+                    row.optString(5).takeIf { it.isNotBlank() })
+            }.filter { isOnlineId(it.id) && !it.id.startsWith(SC_API) }.distinctBy { it.id }
         }.getOrNull() ?: return
         val index = saved.indexOfFirst { it.id == id }
         if (index < 0) return
@@ -273,15 +351,54 @@ class Engine(application: Application) : AndroidViewModel(application) {
         val player = controller ?: run { pendingCloud = selected.id.startsWith(SC_API); pending = { playOnline(results, selected) }; return }
         online = (results + selected).filter { isOnlineId(it.id) && it.id.startsWith(SC_API) == selected.id.startsWith(SC_API) }.distinctBy { it.id }
         val index = online.indexOfFirst { it.id == selected.id }
-        val saved = JSONArray()
-        online.forEach { saved.put(JSONArray().put(it.id).put(it.title).put(it.artist)
-            .put(it.artworkUrl.orEmpty().substringBefore('?')).put(it.permalink.orEmpty().substringBefore('?'))) }
-        if (selected.id.startsWith(SC_API)) prefs.edit().remove("onlineQueue").apply()
-        else prefs.edit().putString("onlineQueue", saved.toString()).apply()
+        saveQueue(online)
         player.setMediaItems(online.map { it.item() }, index, 0L)
         player.prepare()
         player.play()
         sync(true)
+    }
+
+    private fun saveQueue(queue: List<Track>) {
+        if (queue.any { !isOnlineId(it.id) || it.id.startsWith(SC_API) }) {
+            prefs.edit().remove("onlineQueue").apply()
+            return
+        }
+        val saved = JSONArray()
+        queue.forEach {
+            saved.put(JSONArray().put(it.id).put(it.title).put(it.artist)
+                .put(it.artworkUrl.orEmpty().substringBefore('?'))
+                .put(it.permalink.orEmpty().substringBefore('?')).put(it.releaseDay.orEmpty()))
+        }
+        prefs.edit().putString("onlineQueue", saved.toString()).apply()
+    }
+
+    fun playNext(track: Track): Boolean {
+        val player = controller ?: return false
+        if (!player.isConnected || player.shuffleModeEnabled ||
+            !player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) ||
+            !isOnlineId(track.id) || track.id.startsWith(SC_API)) return false
+        val current = player.currentMediaItemIndex
+        if (current !in 0 until player.mediaItemCount) return false
+        val queue = MutableList(player.mediaItemCount) { index ->
+            val item = player.getMediaItemAt(index)
+            byId[item.mediaId] ?: item.track()
+        }
+        if (queue[current].id == track.id ||
+            queue.any { !isOnlineId(it.id) || it.id.startsWith(SC_API) }) return false
+        val existing = queue.indexOfFirst { it.id == track.id }
+        // Moving an earlier item also shifts the current item one slot to the left.
+        val target = if (existing in 0 until current) current else current + 1
+        if (existing < 0) {
+            queue.add(target, track)
+            player.addMediaItem(target, track.item())
+        } else if (existing != target) {
+            queue.add(target, queue.removeAt(existing))
+            player.moveMediaItem(existing, target)
+        }
+        // Keep position, play intent and repeat-one unchanged, even after a network failure.
+        saveQueue(queue)
+        sync(true)
+        return true
     }
 
     private fun appendMissing(player: Player) {
@@ -325,9 +442,10 @@ class Engine(application: Application) : AndroidViewModel(application) {
             } else natural
         }
         val id = p.currentMediaItem?.mediaId
+        clock.longValue = p.currentPosition.coerceAtLeast(0L)
         mutable.value = state.copy(
             queue = queue,
-            current = id?.let { byId[it] } ?: p.currentMediaItem?.track() ?: state.tracks.firstOrNull(),
+            current = state.trackFor(id, byId) ?: p.currentMediaItem?.track(),
             buffering = p.playbackState == Player.STATE_BUFFERING,
             error = p.playerError?.let {
                 if (id?.startsWith(SC_API)==true && CloudSession.token.value==null) "Cần nhập lại mã SoundCloud."
@@ -335,7 +453,6 @@ class Engine(application: Application) : AndroidViewModel(application) {
                 else "Không mở được tệp nhạc. Hãy chọn lại tệp."
             },
             playing = p.isPlaying,
-            position = p.currentPosition.coerceAtLeast(0L),
             duration = p.duration.takeUnless { it == C.TIME_UNSET }?.coerceAtLeast(0L) ?: 0L,
             shuffle = p.shuffleModeEnabled,
             repeat = p.repeatMode != Player.REPEAT_MODE_OFF
@@ -375,7 +492,7 @@ class Engine(application: Application) : AndroidViewModel(application) {
             player.getMediaItemAt(it).mediaId == track.id
         } ?: return
         player.seekToDefaultPosition(index)
-        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+        if (player.playbackState == Player.STATE_IDLE || player.playerError != null) player.prepare()
         player.play()
         sync()
     }
@@ -409,11 +526,12 @@ class Engine(application: Application) : AndroidViewModel(application) {
             ui.value.current?.let(::play)
             return
         }
-        if (player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playerError == null) {
+        if (player.playWhenReady && player.playbackState != Player.STATE_IDLE &&
+            player.playbackState != Player.STATE_ENDED && player.playerError == null) {
             player.pause()
         } else {
             if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
-            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            if (player.playbackState == Player.STATE_IDLE || player.playerError != null) player.prepare()
             player.play()
         }
         sync()
@@ -436,7 +554,7 @@ class Engine(application: Application) : AndroidViewModel(application) {
         }
         if (target == C.INDEX_UNSET) return
         player.seekToDefaultPosition(target)
-        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+        if (player.playbackState == Player.STATE_IDLE || player.playerError != null) player.prepare()
         player.play()
         sync()
     }

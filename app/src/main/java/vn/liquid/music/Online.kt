@@ -11,7 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -19,25 +18,23 @@ import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
 
 @Composable
-fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:MusicUi, onExpand:()->Unit) {
+fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:MusicUi, onExpand:()->Unit, dockInset:Dp = 0.dp) {
     val term = query.trim()
     val focus = LocalFocusManager.current
-    val list = rememberLazyListState()
-    var previous by rememberSaveable { mutableStateOf(term) }
+    var newest by remember(source,term) { mutableStateOf(false) }
+    val effective = if(source=="Audius" && newest) "Việt mới" else source
+    val byDate = effective=="Việt mới"
+    val list = key(effective,term) { rememberLazyListState() }
     val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val accent = Color(0xFFB1FCE3)
     val muted = Color.White.copy(alpha=.72f)
-    var attempt by remember(term) { mutableIntStateOf(0) }
-    var results by remember(term,attempt) { mutableStateOf<List<Track>?>(null) }
-    var failed by remember(term,attempt) { mutableStateOf(false) }
-    LaunchedEffect(term,attempt) {
-        if(previous!=term) {
-            list.scrollToItem(0)
-            previous=term
-        }
+    var attempt by remember(effective,term) { mutableIntStateOf(0) }
+    var results by remember(effective,term,attempt) { mutableStateOf<List<Track>?>(null) }
+    var failed by remember(effective,term,attempt) { mutableStateOf(false) }
+    LaunchedEffect(effective,term,attempt) {
         if(term.isNotEmpty() && attempt==0) delay(420)
         try {
-            val found = withContext(Dispatchers.IO) { searchNative(context, source, term) }
+            val found = withContext(Dispatchers.IO) { searchNative(context, effective, term, forceRefresh = attempt>0) }
             ensureActive()
             results = found
         } catch(e: CancellationException) {
@@ -46,14 +43,34 @@ fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:Mus
             failed = true
         }
     }
-    Column(modifier.fillMaxWidth().padding(top=12.dp)) {
-        Text(if(term.isEmpty()) "Gợi ý nghe nhạc" else "Kết quả trực tuyến",
-            fontWeight=FontWeight.Bold,fontSize=20.sp,color=Color.White)
-        Text(if(source=="Archive") "Internet Archive  ·  Bản thu gắn nhãn CC0" else source,
-            color=muted,fontSize=12.sp,modifier=Modifier.padding(top=3.dp,bottom=10.dp))
+    Column(modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(bottom=6.dp),verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(when {
+                    source=="Việt mới" -> "Nhạc Việt mới"
+                    term.isEmpty() -> "Gợi ý nghe nhạc"
+                    else -> "Kết quả trực tuyến"
+                },fontWeight=FontWeight.Bold,fontSize=19.sp,color=Color.White)
+                Text(when {
+                    byDate -> "Theo ngày trên Audius"
+                    source=="Archive" -> "Internet Archive  ·  Bản thu gắn nhãn CC0"
+                    else -> source
+                },color=muted,fontSize=12.sp)
+            }
+            if(source=="Audius" && term.isNotEmpty()) {
+                TextButton(onClick={ focus.clearFocus(); newest=!newest }) {
+                    Icon(Icons.Rounded.Sort,null,Modifier.size(18.dp),tint=accent)
+                    Spacer(Modifier.width(4.dp))
+                    Text(if(newest) "Liên quan" else "Mới nhất",color=accent,fontSize=13.sp)
+                }
+            }
+            IconButton(onClick={ focus.clearFocus(); attempt++ }, enabled=failed || results!=null) {
+                Icon(Icons.Rounded.Refresh,"Làm mới",tint=if(failed || results!=null) accent else muted)
+            }
+        }
         val songs = results
         if(songs.isNullOrEmpty()) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical=16.dp),
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top=16.dp, bottom=dockInset + 16.dp),
                 horizontalAlignment=Alignment.CenterHorizontally, verticalArrangement=Arrangement.Center) {
                 when {
                     failed -> {
@@ -85,7 +102,7 @@ fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:Mus
                 }
             }
         } else key(term,attempt) {
-            LazyColumn(Modifier.fillMaxSize(),state=list,contentPadding=PaddingValues(bottom=12.dp)) {
+            LazyColumn(Modifier.fillMaxSize(),state=list,contentPadding=PaddingValues(bottom=dockInset + 12.dp)) {
                 itemsIndexed(songs) { index,song ->
                     val top = index==0
                     val active = song.id==ui.current?.id
@@ -105,16 +122,30 @@ fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:Mus
                             }
                         }
                         Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
-                            if(top) Text(if(term.isBlank()) "NỔI BẬT" else "KẾT QUẢ HÀNG ĐẦU",
+                            if(top) Text(if(byDate) "MỚI NHẤT" else if(term.isBlank()) "NỔI BẬT" else "KẾT QUẢ HÀNG ĐẦU",
                                 color=accent,fontSize=10.sp,fontWeight=FontWeight.Bold,letterSpacing=1.sp)
                             Text(song.title,color=if(active) accent else Color.White,fontWeight=FontWeight.SemiBold,
                                 fontSize=if(top) 18.sp else 15.sp,maxLines=if(top) 2 else 1,overflow=TextOverflow.Ellipsis)
                             Text(song.artist.ifBlank { "Chưa rõ nghệ sĩ" },color=muted,fontSize=13.sp,
                                 maxLines=1,overflow=TextOverflow.Ellipsis)
+                            if(byDate) song.releaseDay?.takeIf { it.length==10 }?.let { day ->
+                                Text("${day.takeLast(2)}/${day.substring(5,7)}/${day.take(4)}",
+                                    color=accent,fontSize=12.sp)
+                            }
                             if(source=="SoundCloud") SourceCredit(song)
                         }
                         Icon(if(active && ui.playing) Icons.Rounded.GraphicEq else Icons.Rounded.PlayCircle,
-                            "Phát trực tuyến",Modifier.size(if(top) 38.dp else 28.dp),tint=if(active || top) accent else muted)
+                            "Phát trực tuyến",Modifier.size(if(top) 32.dp else 26.dp),tint=if(active || top) accent else muted)
+                        if (!active && !ui.shuffle && source!="SoundCloud" && ui.current?.let {
+                                it.id.startsWith(AUDIO) || it.id.startsWith("https://archive.org/")
+                            } == true) {
+                            IconButton(onClick = {
+                                val ok = engine.playNext(song)
+                                val toast = if (!ok) "Không thể xếp bài" else if(ui.repeat)
+                                    "Đã xếp bài. Tắt lặp một bài để nghe tiếp." else "Đã xếp phát tiếp theo"
+                                android.widget.Toast.makeText(context,toast,android.widget.Toast.LENGTH_SHORT).show()
+                            }) { Icon(Icons.Rounded.PlaylistAdd,"Phát tiếp theo",tint=accent) }
+                        }
                     }
                 }
             }

@@ -39,7 +39,7 @@ internal object CloudSession {
     val token = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 }
 
-private fun readApi(url: String, token: String? = null): String {
+internal fun readApi(url: String, token: String? = null): String {
     val request = Request.Builder().url(url).header("Accept", "application/json")
     if (token != null) {
         require(url.startsWith("https://api.soundcloud.com/"))
@@ -61,7 +61,7 @@ private fun safeUrl(url: String): String? = runCatching {
 private fun JSONObject.clean(key: String): String =
     if (isNull(key)) "" else optString(key).trim()
 
-internal fun parseAudius(body: String): List<Track> {
+internal fun parseAudius(body: String, discover: Boolean = false): List<Track> {
     val rows = JSONObject(body).getJSONArray("data")
     return (0 until rows.length()).mapNotNull { i ->
         val item = rows.optJSONObject(i) ?: return@mapNotNull null
@@ -76,7 +76,9 @@ internal fun parseAudius(body: String): List<Track> {
         val title = item.clean("title")
         if (title.isBlank() || name.isBlank()) return@mapNotNull null
         val cover = item.optJSONObject("artwork")?.clean("480x480")?.let(::safeUrl)
-        Track(id,title,name,null,cover)
+        val day = releaseDay(item.clean("release_date"))
+        if (discover && (day == null || !vietnameseSong(title, item))) return@mapNotNull null
+        Track(id,title,name,null,cover,releaseDay=day)
     }.distinctBy { it.id }
 }
 
@@ -107,15 +109,16 @@ internal fun chooseHls(body:String):String {
 private val recent = object : LinkedHashMap<String,Pair<Long,List<Track>>>(12,.75f,true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String,Pair<Long,List<Track>>>?) = size > 10
 }
-suspend fun searchNative(context:Context, source:String, query:String):List<Track> {
+suspend fun searchNative(context:Context, source:String, query:String, forceRefresh:Boolean=false):List<Track> {
     val term = query.trim().take(150)
     val key = "$source/$term"
     val now = android.os.SystemClock.elapsedRealtime()
-    if (source!="SoundCloud") synchronized(recent) {
+    if (!forceRefresh && source!="SoundCloud") synchronized(recent) {
         recent[key]?.let { if(now-it.first < 90_000L) return it.second }
     }
     val q = encodeTerm(term.ifBlank { "Nhạc Việt" })
     val songs = when (source) {
+        "Việt mới" -> latestVietnam(term)
         "Archive" -> searchPublicDomain(context,term)
         "Audius" -> parseAudius(readApi(AUDIO+"search?query=$q&limit=30&app_name=LiquidMusic"))
         "SoundCloud" -> {

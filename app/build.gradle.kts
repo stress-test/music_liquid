@@ -7,11 +7,11 @@ android {
     namespace = "vn.liquid.music"
     compileSdk = 35
     defaultConfig {
-        applicationId = "vn.liquid.music.nativepreview"
+        applicationId = "vn.liquid.music.glasspreview"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6.0-test"
+        versionCode = 7
+        versionName = "0.7.0-test"
     }
     buildFeatures { compose = true }
     compileOptions {

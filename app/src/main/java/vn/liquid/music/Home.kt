@@ -33,9 +33,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+private const val LOCAL_SOURCE = "Trên máy"
 private val marks = Regex("\\p{M}+")
 private val spaces = Regex("\\s+")
 
@@ -61,11 +61,12 @@ private val faded = Color.White.copy(alpha = .74f)
     }
 }
 
-@Composable private fun Caption(song: Track, modifier: Modifier) {
+@Composable private fun Caption(song: Track, modifier: Modifier, floating: Boolean = false) {
+    val shadow = if (floating) Shadow(Color.Black.copy(.97f), blurRadius = 7f) else null
     Column(modifier) {
-        Text(song.title.ifBlank { "Không rõ tên bài" }, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(song.artist.ifBlank { "Chưa rõ nghệ sĩ" }, color = faded, fontSize = 13.sp,
+        Text(song.title.ifBlank { "Không rõ tên bài" }, style = TextStyle(shadow = shadow), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = if (floating) 1 else 2, overflow = TextOverflow.Ellipsis)
+        Text(song.artist.ifBlank { "Chưa rõ nghệ sĩ" }, style = TextStyle(shadow = shadow), color = if (floating) Color.White.copy(.94f) else faded, fontSize = 13.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -111,17 +112,17 @@ private fun ListeningCard(song: Track?, playing: Boolean, action: () -> Unit) {
 }
 
 @Composable
-private fun LibraryTabs(tab: Int, titles: List<String>, select: (Int) -> Unit) {
+private fun LibraryTabs(scene: DockScene, tab: Int, titles: List<String>, select: (Int) -> Unit) {
     val icons = listOf(Icons.Rounded.Home, Icons.Rounded.Search, Icons.Rounded.LibraryMusic)
-    Glass(Modifier.fillMaxWidth().padding(bottom = 9.dp), 32.dp) {
-        BoxWithConstraints(Modifier.fillMaxWidth().background(Color(0xBD101527)).padding(5.dp)) {
+    DockGlass(scene, Modifier.fillMaxWidth().padding(bottom = 9.dp), 32.dp) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(5.dp)) {
             val width = maxWidth / titles.size
             val position by animateDpAsState(width * tab, label = "Library tab")
             val capsule = RoundedCornerShape(27.dp)
             Box(Modifier.matchParentSize()) {
                 Box(Modifier.offset { IntOffset(position.roundToPx(), 0) }
                     .width(width).fillMaxHeight().clip(capsule)
-                    .background(Brush.verticalGradient(listOf(mint.copy(.32f), mint.copy(.09f))))
+                    .background(Brush.verticalGradient(listOf(mint.copy(.18f), mint.copy(.045f))))
                     .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(.82f),
                         mint.copy(.12f), mint.copy(.58f))), capsule))
             }
@@ -132,8 +133,8 @@ private fun LibraryTabs(tab: Int, titles: List<String>, select: (Int) -> Unit) {
                         .selectable(selected = index == tab, role = Role.Tab, onClick = { select(index) })
                         .heightIn(min = 48.dp).padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(icons[index], null, Modifier.size(22.dp), tint = tint)
-                        Text(title, color = tint, fontWeight = FontWeight.SemiBold,
+                        Icon(icons[index], null, Modifier.size(22.dp).glyphContrast(), tint = tint)
+                        Text(title, Modifier.labelContrast(), style = TextStyle(shadow = Shadow(Color.Black, blurRadius = 7f)), color = tint, fontWeight = FontWeight.SemiBold,
                             fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -147,30 +148,23 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
     val titles = listOf("Trang chủ","Tìm kiếm","Thư viện")
-    var pending by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val progress = engine.importProgress.collectAsState()
+    val importing by remember(progress) { derivedStateOf { progress.value.active } }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         val known = ui.tracks.mapTo(hashSetOf()) { song -> song.id }
         val fresh = it.distinct().filterNot { uri -> uri.toString() in known }
         if (fresh.isNotEmpty()) {
-            pending = pending + fresh.map { uri -> uri.toString() }
             engine.importFiles(fresh)
         }
     }
-    // Engine exposes new tracks in batches, without a completion event for rejected files.
-    LaunchedEffect(pending) {
-        if (pending.isNotEmpty()) {
-            delay(30_000)
-            pending = emptySet()
-        }
-    }
-    LaunchedEffect(ui.tracks) {
-        if (pending.isNotEmpty()) pending = pending - ui.tracks.map { it.id }.toSet()
-    }
     val add: () -> Unit = { picker.launch(arrayOf("audio/*")) }
-    val sources = listOf("Audius","SoundCloud","Archive","Trên máy")
-    var service by rememberSaveable { mutableStateOf("Audius") }
+    val sources = listOf("Việt mới","BXH VN","Audius","Archive","SoundCloud",LOCAL_SOURCE)
+    var service by rememberSaveable { mutableStateOf("Việt mới") }
     val onlineStates = rememberSaveableStateHolder()
     val chipScroll = rememberScrollState()
+    LaunchedEffect(tab,service) {
+        if(tab==1 && service=="Việt mới") chipScroll.scrollTo(0)
+    }
     val focus = LocalFocusManager.current
     val homeState = rememberLazyListState()
     val searchState = rememberLazyListState()
@@ -180,6 +174,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         2 -> libraryState
         else -> homeState
     }
+    val localSearch = tab == 1 && service == LOCAL_SOURCE
     val tracks = ui.tracks
     val entries by key(tracks) {
         produceState<List<LibraryEntry>?>(if (tracks.isEmpty()) emptyList() else null) {
@@ -187,9 +182,9 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         }
     }
     val index = entries.orEmpty()
-    val loading = pending.isNotEmpty() || (tab != 0 && entries == null)
+    val loading = importing || ((tab == 2 || localSearch) && entries == null)
     val songs = when (tab) {
-        1 -> remember(index, query) {
+        1 -> if (!localSearch || query.isBlank()) tracks else remember(index, query) {
             val terms = searchKey(query).split(spaces).filter { it.isNotEmpty() }
             index.filter { entry ->
                 terms.all { it in entry.title || it in entry.artist }
@@ -202,9 +197,9 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         else -> ui.tracks
     }
     // Reset only when editing the search, not when switching tabs or restoring state.
-    var previousQuery by remember { mutableStateOf(query) }
-    LaunchedEffect(query) {
-        if (previousQuery != query) {
+    var previousQuery by rememberSaveable { mutableStateOf(query) }
+    LaunchedEffect(localSearch, query) {
+        if (localSearch && previousQuery != query) {
             searchState.scrollToItem(0)
             previousQuery = query
         }
@@ -259,23 +254,41 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
                 }
             }
         }
-        if (tab == 1 && service != "Trên máy") {
+        ListWithDock(Modifier.weight(1f).fillMaxWidth(), list = { inset ->
+        if (tab == 1 && !localSearch) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 onlineStates.SaveableStateProvider(service) {
                     val panel: @Composable () -> Unit = {
-                        Online(service, query, Modifier.fillMaxSize(), engine, ui, onExpand)
+                        Online(service, query, Modifier.fillMaxSize(), engine, ui, onExpand, inset)
                     }
-                    if (service == "SoundCloud") SoundCloudGate(engine) { panel() } else panel()
+                    when (service) {
+                        "SoundCloud" -> SoundCloudGate(engine, inset) { panel() }
+                        "BXH VN" -> VnCharts(query, ui, engine, onExpand, inset) { title ->
+                            query = title
+                            service = "Audius"
+                        }
+                        else -> panel()
+                    }
                 }
             }
         } else {
+        ImportStatus(progress)
         if (loading) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp)
                 .semantics { contentDescription = "Đang tải thư viện" }, color = mint)
         }
         key(tab) {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=listState,contentPadding=PaddingValues(vertical=10.dp)) {
-                if (tab == 0 && (!loading || songs.isNotEmpty())) item {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=listState,contentPadding=PaddingValues(top=4.dp,bottom=inset+14.dp)) {
+                if(tab==0) item(key="vietnam-shelf") {
+                    VietnamShelf(ui,engine,onExpand) {
+                        service="Việt mới"
+                        query=""
+                        onlineStates.removeState("Việt mới")
+                        tab=1
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (tab == 0 && (ui.current != null || songs.isNotEmpty())) item {
                     val current = ui.current
                     val featured = current ?: songs.firstOrNull()
                     ListeningCard(featured, current != null && ui.playing) {
@@ -286,15 +299,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
                         }
                     }
                 }
-                if(tab==0 && songs.isEmpty()) item {
-                    TextButton(onClick={ service="Audius"; query=""; tab=1 },
-                        modifier=Modifier.fillMaxWidth().padding(top=10.dp)) {
-                        Icon(Icons.Rounded.Explore,null,tint=mint)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Khám phá nhạc trực tuyến",color=mint)
-                    }
-                }
-                item {
+                if(tab!=0 || songs.isNotEmpty()) item {
                     Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically) {
                         Text(when(tab){1->if(query.isBlank()) "Tất cả bài hát" else "Kết quả";2->"Bài hát · A–Z";else->"Nhạc trên máy"},
                             Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=19.sp,color=Color.White)
@@ -331,29 +336,48 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
             }
         }
         }
-        ui.current?.let { song ->
-            Glass(Modifier.fillMaxWidth(),24.dp) {
-                Column {
-                Row(Modifier.fillMaxWidth().clickable(onClick=onExpand).padding(9.dp),
-                    verticalAlignment=Alignment.CenterVertically) {
-                    Box(Modifier.playerBounds(song.id, true)) { Sleeve(song,46.dp) }
-                    Caption(song,Modifier.weight(1f).padding(start=11.dp).playerBounds(song.id, false))
-                    IconButton(onClick={engine.toggle()}) {
-                        Icon(if(ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            if(ui.playing) "Tạm dừng" else "Phát",Modifier.size(30.dp),tint=mint)
+        }) { scene ->
+            ui.current?.let { song ->
+                DockGlass(scene, Modifier.fillMaxWidth(), 24.dp) {
+                    Column {
+                        Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Mở trình phát", onClick = onExpand).padding(9.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            Box(Modifier.playerBounds(song.id, true)) { Sleeve(song,46.dp) }
+                            Caption(song,Modifier.weight(1f).padding(start=11.dp).labelContrast().playerBounds(song.id, false), floating = true)
+                            IconButton(onClick={engine.toggle()}) {
+                                Icon(if(ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    if(ui.playing) "Tạm dừng" else "Phát",Modifier.size(30.dp).glyphContrast(),tint=mint)
+                            }
+                            IconButton(onClick = { engine.next() }) {
+                                Icon(Icons.Rounded.SkipNext, "Bài tiếp",
+                                    Modifier.size(26.dp).glyphContrast(), tint = Color.White)
+                            }
+                        }
+                        
+                        Box(Modifier.fillMaxWidth().padding(horizontal=16.dp).height(3.dp)
+                            .clip(CircleShape).background(Color.White.copy(.16f))) {
+                            Canvas(Modifier.fillMaxSize()) {
+                                val f = if(ui.duration>0L) (ui.position.toFloat()/ui.duration).coerceIn(0f,1f) else 0f
+                                drawRect(mint, size = androidx.compose.ui.geometry.Size(size.width*f,size.height))
+                            }
+                        }
+                        Spacer(Modifier.height(5.dp))
                     }
-                    IconButton(onClick={engine.next()}) { Icon(Icons.Rounded.SkipNext,"Bài tiếp",tint=Color.White) }
                 }
-                val fraction = if(ui.duration>0L) (ui.position.toFloat()/ui.duration).coerceIn(0f,1f) else 0f
-                Box(Modifier.fillMaxWidth().padding(horizontal=16.dp).height(3.dp)
-                    .clip(CircleShape).background(Color.White.copy(.16f))) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(mint))
-                }
-                Spacer(Modifier.height(5.dp))
-                }
+                Spacer(Modifier.height(8.dp))
             }
-            Spacer(Modifier.height(8.dp))
+            LibraryTabs(scene, tab, titles) { focus.clearFocus(); tab = it }
         }
-        LibraryTabs(tab, titles) { focus.clearFocus(); tab = it }
     }
+}
+
+@Composable
+private fun ImportStatus(progress: State<ImportProgress>) {
+    val status = progress.value
+    if (!status.active && status.failed == 0) return
+    val label = buildList {
+        if (status.active) add("Đang đọc ${status.done}/${status.total} tệp")
+        if (status.failed > 0) add("Không đọc được ${status.failed} tệp")
+    }.joinToString(" · ")
+    Text(label, color = Color.White, fontSize = 13.sp)
 }
