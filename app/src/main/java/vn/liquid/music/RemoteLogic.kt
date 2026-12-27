@@ -4,6 +4,20 @@ import java.net.URI
 
 internal const val YT_PACKAGE = "com.google.android.apps.youtube.music"
 internal const val YT_TAB = "YT Music"
+internal const val SPOTIFY_TAB = "Spotify"
+internal const val SPOTIFY_PACKAGE = "com.spotify.music"
+
+// Accept canonical Spotify track links only. A transport argument is never opened as a website.
+internal fun spotifyTrack(value:String): String? {
+    val raw=value.trim()
+    if (Regex("spotify:track:[a-zA-Z0-9]{22}").matches(raw)) return raw
+    val uri=runCatching { URI(raw) }.getOrNull() ?: return null
+    if (uri.scheme!="https" || uri.userInfo!=null || uri.port != -1 ||
+        uri.host?.lowercase()!="open.spotify.com") return null
+    val id=Regex("/(?:intl-[a-zA-Z]{2}/)?track/([a-zA-Z0-9]{22})/?")
+        .matchEntire(uri.rawPath)?.groupValues?.get(1) ?: return null
+    return "spotify:track:$id"
+}
 
 // Parse a public share link only as a transport argument. Strip tracking parameters,
 // playlist side effects and arbitrary URLs. Never dereference it in Liquid.
@@ -46,6 +60,17 @@ internal fun queueMatch(want: Pick, queue: List<Pick>): Pick? {
 internal enum class RequestStatus { WAITING, PLAYING, OTHER_TRACK, NO_CHANGE }
 
 internal data class PendingPlay(val want: Pick, val before: Pick?, val wasPlaying: Boolean) {
+    // Paused is never enough to infer selection. Require the precise requested identity
+    // and a change from the previous metadata before issuing the single resume.
+    fun selected(now: Pick?): Boolean {
+        if (now == null || now == before || now.title.isBlank()) return false
+        return when {
+            want.queueId != null -> want.queueId == now.queueId && now.title.equals(want.title,true)
+            want.uri != null -> now.uri == want.uri || now.mediaId == want.uri.substringAfter("v=")
+            want.mediaId != null -> want.mediaId == now.mediaId
+            else -> queueMatch(want,listOf(now)) != null
+        }
+    }
     fun status(now: Pick?, playing: Boolean, expired: Boolean): RequestStatus {
         val changed = now != before || !wasPlaying
         if (playing && changed && now != null && now.title.isNotBlank()) {

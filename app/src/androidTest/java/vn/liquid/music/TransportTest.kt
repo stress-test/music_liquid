@@ -21,7 +21,7 @@ class TransportTest {
     private val runner = InstrumentationRegistry.getInstrumentation()
     private val context = runner.targetContext
     private lateinit var session: MediaSession
-    private lateinit var remote: YtRemote
+    private lateinit var remote: SessionRemote
     private var pausedSelection = false
     private val received = LinkedBlockingQueue<String>()
     private val flags = PS.ACTION_PLAY or PS.ACTION_PAUSE or PS.ACTION_PLAY_FROM_SEARCH or
@@ -54,6 +54,11 @@ class TransportTest {
                     received.add("query:$query")
                     if(query=="Bản thử mới") publish(query,true)
                 }
+                override fun onPrepareFromSearch(query:String,extras:Bundle?) {
+                    received.add("prepare:$query")
+                    pausedSelection=true
+                    publish("Bài hai",false,id=2)
+                }
                 override fun onPlayFromMediaId(mediaId:String, extras:Bundle?) { received.add("id:$mediaId") }
                 override fun onPlayFromUri(uri:Uri, extras:Bundle?) { received.add("uri:$uri") }
                 override fun onPause(){ received.add("pause"); publish("Đang thử",false) }
@@ -70,7 +75,7 @@ class TransportTest {
                 .setTitle("Bài hai").setSubtitle("Thử nghiệm").setMediaId("two").build(), 2)))
             publish("Đang thử",true)
             session.isActive=true
-            remote = YtRemote(context, context.packageName)
+            remote = SessionRemote(context, context.packageName)
             remote.attach(session.controller)
         }
         await { remote.state.connected && remote.state.playing }
@@ -80,7 +85,7 @@ class TransportTest {
 
     @Test fun packageIsolationAndNoCommandsAfterDetach() {
         main {
-            val exact = YtRemote(context)
+            val exact = SessionRemote(context)
             exact.attach(session.controller)
             assertFalse(exact.state.connected)
             exact.stop()
@@ -114,6 +119,33 @@ class TransportTest {
         assertNull(received.poll(300,TimeUnit.MILLISECONDS))
     }
 
+    @Test fun prepareOnlySearchResumesAfterProviderSelectsRequestedTitle() {
+        main { publish("Đang thử",false,PS.ACTION_PREPARE_FROM_SEARCH or PS.ACTION_PLAY) }
+        await { !remote.state.playing && remote.state.canSearch && !remote.state.supports(PS.ACTION_PLAY_FROM_SEARCH) }
+        main { remote.play(Pick("Bài hai")) }
+        expect("prepare:Bài hai")
+        expect("play")
+        await { remote.state.playing && remote.state.current?.title=="Bài hai" && !remote.busy }
+        assertNull(received.poll(300,TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun prepareOnlyNeverPlaysAnUnrelatedSelection() {
+        main { publish("Đang thử",false,PS.ACTION_PREPARE_FROM_SEARCH or PS.ACTION_PLAY) }
+        await { !remote.state.playing && remote.state.supports(PS.ACTION_PREPARE_FROM_SEARCH) }
+        main { remote.play(Pick("Yêu cầu khác")) }
+        expect("prepare:Yêu cầu khác")
+        await { remote.state.current?.title=="Bài hai" }
+        assertNull(received.poll(600,TimeUnit.MILLISECONDS))
+    }
+
+    @Test fun pausedCurrentTrackCanResumeWithOnlyPlayPermission() {
+        main { publish("Đang thử",false,PS.ACTION_PLAY) }
+        await { remote.state.actions==PS.ACTION_PLAY }
+        main { assertTrue(remote.state.canSelect(Pick("Đang thử"))); remote.play(Pick("Đang thử")) }
+        expect("play")
+        await { remote.state.playing }
+    }
+
     @Test fun searchWaitsForCallback() {
         main { remote.play(Pick("Bản thử mới")) }
         expect("query:Bản thử mới")
@@ -144,6 +176,10 @@ class TransportTest {
         expect("pause")
         main { remote.play(Pick("Test",mediaId="item")) }
         expect("id:item")
+    }
+    @Test fun wrongProviderLinkCannotTriggerTextSearch() {
+        main { remote.play(Pick("Wrong provider", uri="spotify:track:0123456789ABCDEFGHIJKL")) }
+        assertNull(received.poll(300,TimeUnit.MILLISECONDS))
     }
     @Test fun capabilityAndDisconnect() {
         main { publish("Đang thử",true,PS.ACTION_PAUSE) }

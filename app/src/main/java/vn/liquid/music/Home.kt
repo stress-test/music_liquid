@@ -168,7 +168,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         }
     }
     val add: () -> Unit = { picker.launch(arrayOf("audio/*")) }
-    val sources = listOf(ALL_MUSIC,"Việt mới",HEAR,"Audius",OPEN_AUDIO,LIVE,"Archive",LOCAL_SOURCE,"BXH VN",YT_TAB,"SoundCloud")
+    val sources = listOf(ALL_MUSIC,"Việt mới",HEAR,"Audius",OPEN_AUDIO,LIVE,"Archive",LOCAL_SOURCE,"BXH VN",YT_TAB,"SoundCloud",SPOTIFY_TAB)
     var service by rememberSaveable { mutableStateOf(ALL_MUSIC) }
     val onlineStates = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
@@ -181,7 +181,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
         else -> homeState
     }
     val localSearch = tab == 1 && service == LOCAL_SOURCE
-    val remote = if (tab == 1 && service == YT_TAB) rememberRemote() else null
+    val remote = if (tab == 1 && (service == YT_TAB || service == SPOTIFY_TAB)) rememberRemote(service) else null
     val tracks = ui.tracks
     val entries by key(tracks) {
         produceState<List<LibraryEntry>?>(if (tracks.isEmpty()) emptyList() else null) {
@@ -264,7 +264,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
             }
         }
         if (tab == 1) Sources(service,sources) { chosen ->
-            if (query.contains("://") && chosen != YT_TAB) query=""
+            if ((query.contains("://") || query.startsWith("spotify:")) && service != chosen) query=""
             service=chosen
         }
         ListWithDock(Modifier.weight(1f).fillMaxWidth(), list = { inset ->
@@ -275,7 +275,7 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
                         Online(service, query, Modifier.fillMaxSize(), engine, ui, onExpand, inset)
                     }
                     when (service) {
-                        YT_TAB -> if (remote != null) RemotePanel(remote, query, inset) { title ->
+                        YT_TAB,SPOTIFY_TAB -> if (remote != null) RemotePanel(remote, query, inset) { title ->
                             query=title
                             service=ALL_MUSIC
                         }

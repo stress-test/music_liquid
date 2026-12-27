@@ -34,9 +34,11 @@ private val foam = Color(0xffb1fce3)
 private val shell = Color(0xffffa9b5)
 private val secondary = Color.White.copy(.77f)
 
-@Composable internal fun rememberRemote(): YtRemote {
+@Composable internal fun rememberRemote(service:String): SessionRemote {
     val context = LocalContext.current
-    val remote = remember(context) { YtRemote(context) }
+    val remote = remember(context,service) {
+        SessionRemote(context, if (service==SPOTIFY_TAB) SPOTIFY_PACKAGE else YT_PACKAGE)
+    }
     LifecycleStartEffect(remote) {
         remote.start()
         onStopOrDispose { remote.stop() }
@@ -57,18 +59,19 @@ private fun sessionSettings(context: Context) {
 }
 
 @Composable
-private fun ConnectionCard(remote: YtRemote) {
+private fun ConnectionCard(remote: SessionRemote) {
     val s = remote.state
+    val badge=if(remote.shortName==SPOTIFY_TAB) foam else shell
     val context = LocalContext.current
     Glass(Modifier.fillMaxWidth(),24.dp) {
         Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=13.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
-                Icon(Icons.Rounded.PlayCircle,null,tint=shell,modifier=Modifier.size(29.dp))
+                Icon(Icons.Rounded.PlayCircle,null,tint=badge,modifier=Modifier.size(29.dp))
                 Spacer(Modifier.width(9.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("YouTube Music",color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)
+                    Text(remote.title,color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)
                     Text(when {
-                        s.connected -> if (s.browsing) "Đã kết nối · Thư viện và phiên" else "Đã kết nối · Phiên Android"
+                        s.connected -> if (s.browsing) "Điều khiển · Thư viện và phiên" else "Điều khiển · Phiên Android"
                         !s.installed -> "Chưa có ứng dụng trên máy"
                         s.connecting -> "Đang kết nối…"
                         s.access -> "Chưa thấy phiên nhạc"
@@ -81,17 +84,17 @@ private fun ConnectionCard(remote: YtRemote) {
             }
             if (!s.connected) {
                 Text(when {
-                    !s.installed -> "Cần cài và đăng nhập YouTube Music trên máy. Liquid không tự mở ứng dụng."
+                    !s.installed -> "Cần cài và đăng nhập ${remote.title} trên máy. Liquid không tự mở ứng dụng."
                     s.connecting -> "Đang kiểm tra quyền điều khiển do ứng dụng cung cấp."
-                    !s.access -> "Android cần quyền truy cập thông báo để tìm phiên nhạc. Quyền này rộng. Liquid chỉ dùng phiên YouTube Music, không đọc hay lưu nội dung thông báo."
-                    else -> "Cần một phiên YouTube Music đang hoạt động. Nếu chưa có, hãy phát một bài trong YouTube Music trước khi quay lại Liquid."
+                    !s.access -> "Android cần quyền truy cập thông báo để tìm phiên nhạc. Quyền này rộng. Liquid chỉ dùng phiên ${remote.title}, không đọc hay lưu nội dung thông báo."
+                    else -> "Cần một phiên ${remote.title} đang hoạt động. Nếu chưa có, hãy phát một bài trong ${remote.title} trước khi quay lại Liquid."
                 }, color=secondary,fontSize=14.sp,lineHeight=20.sp,modifier=Modifier.padding(top=6.dp))
                 if (s.installed && !s.connecting && !s.access) {
                     Button(onClick={ sessionSettings(context) },modifier=Modifier.fillMaxWidth().padding(top=8.dp)) {
                         Text("Mở quyền trong Cài đặt")
                     }
                 }
-            } else if (!s.supports(PS.ACTION_PLAY_FROM_SEARCH)) {
+            } else if (!s.canSearch) {
                 Text("Phiên chưa cho phát theo từ khóa. Bạn có thể chọn bài trong hàng đợi nếu được hỗ trợ.",
                     fontSize=13.sp,lineHeight=18.sp,color=secondary)
             }
@@ -100,11 +103,11 @@ private fun ConnectionCard(remote: YtRemote) {
 }
 
 @Composable
-internal fun RemotePanel(remote: YtRemote, query: String, inset: Dp, alternative:(String)->Unit) {
+internal fun RemotePanel(remote: SessionRemote, query: String, inset: Dp, alternative:(String)->Unit) {
     val s = remote.state
     val term = query.trim().take(200)
-    val link = remember(term) { songLink(term) }
-    val invalid = term.contains("://") && link == null
+    val link = remember(remote,term) { remote.trackUri(term) }
+    val invalid = (term.contains("://") || term.startsWith("spotify:")) && link == null
     val focus = LocalFocusManager.current
     val queue = remember(s.queue,term) { s.queue.filter { it.matches(term) } }
     var chart by remember { mutableStateOf<List<ChartSong>>(emptyList()) }
@@ -144,23 +147,22 @@ internal fun RemotePanel(remote: YtRemote, query: String, inset: Dp, alternative
             }
         }
         if (term.isNotEmpty()) item("query") {
-            if (invalid) Text("Dán liên kết bài hát YouTube Music hoặc nhập tên bài.",color=shell)
+            if (invalid) Text("Dán liên kết bài hát ${remote.title} hoặc nhập tên bài.",color=shell)
             else Button(onClick={ request(Pick(term,uri=link)) }, modifier=Modifier.fillMaxWidth().heightIn(min=50.dp),
-                enabled=ready && (if(link!=null) s.supports(PS.ACTION_PLAY_FROM_URI)
-                    else s.supports(PS.ACTION_PLAY_FROM_SEARCH) || queueMatch(Pick(term),s.queue)!=null)) {
+                enabled=ready && s.canSelect(Pick(term,uri=link))) {
                 Icon(Icons.Rounded.PlayArrow,null)
                 Spacer(Modifier.width(6.dp))
-                Text(if (link == null) "Tìm và phát trên YouTube Music" else "Phát liên kết qua phiên nhạc")
+                Text(if (link == null) "Tìm và phát trên ${remote.title}" else "Phát liên kết qua phiên nhạc")
             }
         }
         if (remote.looking) item("lookup") { LinearProgressIndicator(Modifier.fillMaxWidth(),color=foam) }
         if (remote.results.isNotEmpty()) {
-            item("library") { RemoteHeading("Kết quả từ YouTube Music") }
-            items(remote.results) { pick -> SongChoice(pick,ready,request) }
+            item("library") { RemoteHeading("Kết quả từ ${remote.title}") }
+            items(remote.results) { pick -> SongChoice(pick,ready && s.canSelect(pick),request) }
         }
         if (queue.isNotEmpty()) {
-            item("queue") { RemoteHeading("Hàng đợi YouTube Music · ${queue.size}") }
-            items(queue) { pick -> SongChoice(pick,ready,request,active=pick.queueId==s.current?.queueId) }
+            item("queue") { RemoteHeading("Hàng đợi ${remote.title} · ${queue.size}") }
+            items(queue) { pick -> SongChoice(pick,ready && s.canSelect(pick),request,active=pick.queueId==s.current?.queueId) }
         }
         if (link == null && !invalid) {
             item("suggestions") {
@@ -179,7 +181,7 @@ internal fun RemotePanel(remote: YtRemote, query: String, inset: Dp, alternative
             }
             items(matches) { chartSong ->
                 val pick=Pick(chartSong.title,chartSong.artist)
-                val supported=ready && (s.supports(PS.ACTION_PLAY_FROM_SEARCH) || queueMatch(pick,s.queue)!=null)
+                val supported=ready && s.canSelect(pick)
                 SongChoice(pick, supported,request, day=chartSong.day, alternative={ alternative(pick.title) })
             }
         }
@@ -194,7 +196,10 @@ internal fun RemotePanel(remote: YtRemote, query: String, inset: Dp, alternative
     active: Boolean=false, day: String?=null, alternative:(()->Unit)?=null) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp))
         .background(if (active) foam.copy(.14f) else Color.White.copy(.062f))
-        .clickable(enabled=ready,role=Role.Button,onClickLabel="Yêu cầu YouTube Music phát") { request(song) }
+        .clickable(enabled=ready || alternative!=null,role=Role.Button,
+            onClickLabel=if(ready) "Yêu cầu ứng dụng nhạc phát" else "Tìm bản thu trên nguồn khác") {
+            if (ready) request(song) else alternative?.invoke()
+        }
         .padding(horizontal=12.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically) {
         if (day != null) {
             Column(Modifier.width(49.dp),horizontalAlignment=Alignment.CenterHorizontally) {
@@ -217,7 +222,7 @@ internal fun RemotePanel(remote: YtRemote, query: String, inset: Dp, alternative
 }
 
 @Composable
-internal fun RemoteDock(scene: DockScene, remote: YtRemote) {
+internal fun RemoteDock(scene: DockScene, remote: SessionRemote) {
     val s = remote.state
     var sheet by remember { mutableStateOf(false) }
     if (remote.info.isNotEmpty()) {
@@ -228,10 +233,10 @@ internal fun RemoteDock(scene: DockScene, remote: YtRemote) {
     }
     if (!s.connected) return
     DockGlass(scene,Modifier.fillMaxWidth(),24.dp) {
-        Row(Modifier.fillMaxWidth().clickable(onClickLabel="Mở điều khiển YouTube Music") { sheet=true }
+        Row(Modifier.fillMaxWidth().clickable(onClickLabel="Mở điều khiển ${remote.title}") { sheet=true }
             .padding(start=13.dp,end=4.dp,top=9.dp,bottom=9.dp),verticalAlignment=Alignment.CenterVertically) {
             Column(Modifier.weight(1f).labelContrast()) {
-                Text(if(s.buffering) "Đang tải…" else if(s.playing) "Đang phát · YT Music" else "YT Music",
+                Text(if(s.buffering) "Đang tải…" else if(s.playing) "Đang phát · ${remote.shortName}" else remote.shortName,
                     color=shell,fontSize=12.sp,fontWeight=FontWeight.SemiBold)
                 Text(s.current?.title ?: "Chưa có tên bài",color=Color.White,fontSize=15.sp,
                     fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -246,7 +251,7 @@ internal fun RemoteDock(scene: DockScene, remote: YtRemote) {
     if (sheet) ModalBottomSheet(onDismissRequest={sheet=false},containerColor=Color(0xff151b31)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=23.dp,vertical=12.dp),
             horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            Text("YouTube Music",color=shell,fontSize=15.sp,fontWeight=FontWeight.Bold)
+            Text(remote.title,color=shell,fontSize=15.sp,fontWeight=FontWeight.Bold)
             RecordSleeve(s.track,s.playing,236.dp)
             Column(Modifier.fillMaxWidth()) {
                 Text(s.current?.title ?: "Chưa có tên bài",fontSize=22.sp,fontWeight=FontWeight.Bold,
@@ -260,29 +265,29 @@ internal fun RemoteDock(scene: DockScene, remote: YtRemote) {
                     RemoteButtons(remote,true)
                 }
             }
-            Text("Âm thanh do YouTube Music phát",color=secondary,fontSize=13.sp)
+            Text("Âm thanh do ${remote.title} phát",color=secondary,fontSize=13.sp)
             Spacer(Modifier.height(12.dp))
         }
     }
 }
 
-@Composable private fun RemoteButtons(remote: YtRemote, large: Boolean) {
+@Composable private fun RemoteButtons(remote: SessionRemote, large: Boolean) {
     val s=remote.state
     IconButton(onClick={ remote.skip(false) },enabled=s.supports(PS.ACTION_SKIP_TO_PREVIOUS)) {
-        Icon(Icons.Rounded.SkipPrevious,"Bài trước trên YouTube Music",Modifier.size(if(large) 34.dp else 24.dp))
+        Icon(Icons.Rounded.SkipPrevious,"Bài trước trên ${remote.title}",Modifier.size(if(large) 34.dp else 24.dp))
     }
     IconButton(onClick=remote::toggle,enabled=s.canToggle,
         modifier=if (large) Modifier.size(56.dp).background(foam,CircleShape) else Modifier) {
         Icon(if(s.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-            if (s.playing) "Tạm dừng YouTube Music" else "Tiếp tục YouTube Music",
+            if (s.playing) "Tạm dừng ${remote.title}" else "Tiếp tục ${remote.title}",
             Modifier.size(if(large) 36.dp else 29.dp),tint=if(large) Color(0xff14232b) else if (s.canToggle) foam else Color.Gray)
     }
     IconButton(onClick={ remote.skip(true) },enabled=s.supports(PS.ACTION_SKIP_TO_NEXT)) {
-        Icon(Icons.Rounded.SkipNext,"Bài tiếp trên YouTube Music",Modifier.size(if(large) 34.dp else 24.dp))
+        Icon(Icons.Rounded.SkipNext,"Bài tiếp trên ${remote.title}",Modifier.size(if(large) 34.dp else 24.dp))
     }
 }
 
-@Composable private fun RemoteProgress(remote: YtRemote) {
+@Composable private fun RemoteProgress(remote: SessionRemote) {
     val s = remote.state
     if (s.duration<=0L) return
     var drag by remember { mutableStateOf<Float?>(null) }
@@ -300,7 +305,7 @@ internal fun RemoteDock(scene: DockScene, remote: YtRemote) {
             enabled=s.supports(PS.ACTION_SEEK_TO), onValueChangeFinished={
                 drag?.let { if(remote.state.current==s.current) remote.seek((it*s.duration).toLong()) }
                 drag=null
-            },modifier=Modifier.semantics { contentDescription="Tua YouTube Music" })
+            },modifier=Modifier.semantics { contentDescription="Tua ${remote.title}" })
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
             Text(clock(show),color=secondary)
             Text(clock(s.duration),color=secondary)

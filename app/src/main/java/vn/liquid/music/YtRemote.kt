@@ -50,11 +50,27 @@ internal data class RemoteState(
         val delta = if (playing && updatedAt > 0L) (SystemClock.elapsedRealtime() - updatedAt).coerceAtLeast(0L) else 0L
         return (position + (delta * speed).toLong()).coerceIn(0L, duration.takeIf { it>0 } ?: Long.MAX_VALUE)
     }
+    val canSearch get() = supports(PS.ACTION_PLAY_FROM_SEARCH) || supports(PS.ACTION_PREPARE_FROM_SEARCH)
+    fun canSelect(song: Pick): Boolean {
+        if (!connected) return false
+        val pick = if (song.queueId == null) queueMatch(song,queue) ?: song else song
+        if (pick.uri != null) return supports(PS.ACTION_PLAY_FROM_URI) || supports(PS.ACTION_PREPARE_FROM_URI)
+        if (pick.queueId != null) {
+            if (pick.queueId == current?.queueId) return playing || canToggle
+            if (supports(PS.ACTION_SKIP_TO_QUEUE_ITEM)) return true
+        }
+        if (pick.mediaId != null && (supports(PS.ACTION_PLAY_FROM_MEDIA_ID) || supports(PS.ACTION_PREPARE_FROM_MEDIA_ID))) return true
+        if (current != null && queueMatch(pick,listOf(current)) != null && (playing || canToggle)) return true
+        return canSearch && pick.term.isNotBlank()
+    }
     val canToggle get() = supports(PS.ACTION_PLAY_PAUSE) || supports(if (playing) PS.ACTION_PAUSE else PS.ACTION_PLAY)
 }
 
-/** Scoped to the visible YT Music panel. Only public Android transports, never a web or activity fallback. */
-internal class YtRemote(context: Context, private val target: String = YT_PACKAGE) {
+/** Scoped to the selected provider on the visible remote panel. Only public Android transports, never a web or activity fallback. */
+internal class SessionRemote(context: Context, private val target: String = YT_PACKAGE) {
+    val title = if (target==SPOTIFY_PACKAGE) SPOTIFY_TAB else "YouTube Music"
+    val shortName = if (target==SPOTIFY_PACKAGE) SPOTIFY_TAB else YT_TAB
+    fun trackUri(value:String) = if (target==SPOTIFY_PACKAGE) spotifyTrack(value) else songLink(value)
     private val app = context.applicationContext
     private val key = ComponentName(app,SessionAccess::class.java)
     private val sessions = app.getSystemService(MediaSessionManager::class.java)
@@ -238,7 +254,7 @@ internal class YtRemote(context: Context, private val target: String = YT_PACKAG
                 ?: desc?.subtitle?.toString().orEmpty()
             val current = if (title.isBlank()) null else Pick(title,artist,desc?.mediaId,
                 ps?.activeQueueItemId?.takeIf { it != MediaSession.QueueItem.UNKNOWN_ID.toLong() },
-                desc?.mediaUri?.toString()?.let(::songLink))
+                desc?.mediaUri?.toString()?.let(::trackUri))
             val cover = desc?.iconBitmap?.takeUnless { it.isRecycled }
             val queue = peer.queue.orEmpty().mapNotNull { item ->
                 val d = item.description
@@ -254,21 +270,19 @@ internal class YtRemote(context: Context, private val target: String = YT_PACKAG
                 position = ps?.position?.coerceAtLeast(0L) ?: 0L, updatedAt = ps?.lastPositionUpdateTime ?: 0L,
                 speed = ps?.playbackSpeed ?: 1f)
             if (ps?.state == PS.STATE_ERROR) {
-                finish("YouTube Music báo lỗi phát. Kiểm tra tài khoản hoặc chọn bài khác.")
+                finish("${this.title} báo lỗi phát. Kiểm tra tài khoản hoặc chọn bài khác.")
                 return
             }
             val request = pending ?: return
-            // Some providers select a queue item but leave a paused session paused.
-            // Resume once, only for the exact item explicitly requested by this tap.
+            // Some providers prepare the selection without starting their player.
             if (!expired && canResumeSelection && ps?.state == PS.STATE_PAUSED &&
-                current?.queueId != null && current.queueId == request.want.queueId &&
-                current.title.equals(request.want.title,true) && state.canToggle) {
+                request.selected(current) && state.canToggle) {
                 canResumeSelection = false
                 send { play() }
                 return
             }
             when (request.status(current,state.playing,expired)) {
-                RequestStatus.PLAYING -> finish("YouTube Music đã xác nhận phát bài.")
+                RequestStatus.PLAYING -> finish("${this.title} đã xác nhận phát bài.")
                 RequestStatus.OTHER_TRACK -> finish("Phiên đang phát một bài khác. Kiểm tra tên bài bên dưới.")
                 RequestStatus.NO_CHANGE -> finish("Chưa xác nhận được bài yêu cầu. Thử chọn bài trong hàng đợi.")
                 RequestStatus.WAITING -> Unit
@@ -327,22 +341,35 @@ internal class YtRemote(context: Context, private val target: String = YT_PACKAG
     }
 
     fun play(song: Pick) {
-        if (controller == null || busy) return
+        if (controller == null || busy || (song.uri != null && trackUri(song.uri)==null)) return
         val pick = if (song.queueId == null) queueMatch(song, state.queue) ?: song else song
-        if (pick.queueId != null && pick.queueId == state.current?.queueId) {
+        val current = state.current
+        if ((pick.queueId != null && pick.queueId == current?.queueId) ||
+            (pick.queueId == null && current != null && queueMatch(pick,listOf(current)) != null && (state.playing || state.canToggle))) {
             if (!state.playing && state.canToggle) toggle()
             else info = if (state.playing) "Bài này đang phát." else "Phiên không cho tiếp tục phát."
             return
         }
-        val uri = pick.uri?.let(::songLink)
+        val uri = pick.uri?.let(::trackUri)
+        var preparing = false
         val action: MediaController.TransportControls.() -> Unit = when {
             pick.queueId != null && state.supports(PS.ACTION_SKIP_TO_QUEUE_ITEM) ->
                 { -> skipToQueueItem(pick.queueId) }
             pick.mediaId != null && state.supports(PS.ACTION_PLAY_FROM_MEDIA_ID) ->
                 { -> playFromMediaId(pick.mediaId,null) }
+            pick.mediaId != null && state.supports(PS.ACTION_PREPARE_FROM_MEDIA_ID) -> {
+                preparing = true
+                val prepare: MediaController.TransportControls.() -> Unit = { prepareFromMediaId(pick.mediaId,null) }
+                prepare
+            }
             uri != null && state.supports(PS.ACTION_PLAY_FROM_URI) ->
                 { -> playFromUri(Uri.parse(uri),null) }
-            pick.uri == null && pick.term.isNotBlank() && state.supports(PS.ACTION_PLAY_FROM_SEARCH) -> {
+            uri != null && state.supports(PS.ACTION_PREPARE_FROM_URI) -> {
+                preparing = true
+                val prepare: MediaController.TransportControls.() -> Unit = { prepareFromUri(Uri.parse(uri),null) }
+                prepare
+            }
+            pick.uri == null && pick.term.isNotBlank() && state.canSearch -> {
                 val term = pick.term.take(220)
                 val extras = Bundle().apply {
                     putString(SearchManager.QUERY,term)
@@ -353,7 +380,10 @@ internal class YtRemote(context: Context, private val target: String = YT_PACKAG
                         putString(MediaStore.EXTRA_MEDIA_ARTIST,pick.artist)
                     }
                 }
-                val searchAction: MediaController.TransportControls.() -> Unit = { playFromSearch(term,extras) }
+                preparing = !state.supports(PS.ACTION_PLAY_FROM_SEARCH)
+                val searchAction: MediaController.TransportControls.() -> Unit = {
+                    if (preparing) prepareFromSearch(term,extras) else playFromSearch(term,extras)
+                }
                 searchAction
             }
             else -> {
@@ -361,10 +391,10 @@ internal class YtRemote(context: Context, private val target: String = YT_PACKAG
                 return
             }
         }
-        canResumeSelection = pick.queueId != null && state.supports(PS.ACTION_SKIP_TO_QUEUE_ITEM) && !state.playing
+        canResumeSelection = preparing || !state.playing
         pending = PendingPlay(pick,state.current,state.playing)
         busy = true
-        info = "Đang chờ YouTube Music xác nhận…"
+        info = "Đang chờ $title xác nhận…"
         handler.postDelayed(expiry, 10000L)
         send(action)
     }

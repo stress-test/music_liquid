@@ -22,6 +22,7 @@ private fun glyph(name:String) = when(name) {
     LIVE -> Icons.Rounded.Radio
     HEAR -> Icons.Rounded.Headphones
     OPEN_AUDIO -> Icons.Rounded.GraphicEq
+    SPOTIFY_TAB -> Icons.Rounded.Podcasts
     YT_TAB -> Icons.Rounded.PlayCircle
     "BXH VN" -> Icons.Rounded.Leaderboard
     "Việt mới" -> Icons.Rounded.NewReleases
@@ -34,6 +35,7 @@ private fun glyph(name:String) = when(name) {
 private fun tint(name:String) = when(name) {
     LIVE -> Color(0xffa8eaff)
     HEAR -> Color(0xffffcea1)
+    SPOTIFY_TAB -> Color(0xff86f5a9)
     YT_TAB -> Color(0xffffa0b3)
     OPEN_AUDIO -> Color(0xffb7f8ce)
     "SoundCloud" -> Color(0xffffb288)

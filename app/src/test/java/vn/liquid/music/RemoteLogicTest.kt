@@ -7,6 +7,18 @@ class RemoteLogicTest {
     private val first = Pick("Bản thử một", "Liquid", "001", 10)
     private val second = Pick("Bản thử hai", "Liquid", "002", 11)
 
+    @Test fun providerLinksStayScoped() {
+        val id="0123456789ABCDEFGHIJKL"
+        val link="https://open.spotify.com/intl-vn/track/$id?si=discard"
+        val uri="spotify:track:$id"
+        assertEquals(uri,spotifyTrack(link))
+        assertEquals(uri,spotifyTrack(uri))
+        assertNull(songLink(link))
+        assertNull(spotifyTrack("https://open.spotify.com@notspotify.example/track/$id"))
+        assertNull(spotifyTrack("https://open.spotify.com/playlist/$id"))
+        assertNull(spotifyTrack("spotify:track:tooShort"))
+        assertNull(spotifyTrack("https://music.youtube.com/watch?v=ABCD-efg_12"))
+    }
     @Test fun acceptsOnlyCanonicalSongLinks() {
         val official = "https://music.youtube.com/watch?v=ABCD-efg_12"
         listOf(official, "$official&list=x", "https://youtu.be/ABCD-efg_12?si=example",
