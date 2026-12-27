@@ -29,7 +29,7 @@ def tap(label):
     x,y,r,b=find(label)
     shell("input","tap",str((x+r)//2),str((y+b)//2))
     time.sleep(1)
-pkg="vn.liquid.music.glasspreview"
+pkg="vn.liquid.music.sessionpreview"
 try:
     print("APK SHA256", hashlib.sha256(pathlib.Path("dist/app-debug.apk").read_bytes()).hexdigest())
     print(adb("install","-r","dist/app-debug.apk"))
@@ -40,8 +40,21 @@ try:
     find("Nhạc Việt mới")
     time.sleep(8)
     picture("home")
-    tap("Tìm kiếm")
-    find("Việt mới")
+    tap("YT Music")
+    find("YouTube Music")
+    find("Chưa có ứng dụng trên máy")
+    find("Mới trong Top 100 VN")
+    time.sleep(3)
+    picture("remote")
+    tap("Tìm bài hát hoặc nghệ sĩ")
+    shell("input","text","Viet")
+    time.sleep(1)
+    shell("input","keyevent","4")
+    find("Tìm và phát trên YouTube Music")
+    picture("remote-query")
+    tap("Xóa tìm kiếm")
+    print("Absent YouTube Music session correctly reported. Search stayed in Liquid.")
+    tap("Việt mới")
     find("Phát trực tuyến",35)
     time.sleep(3)
     picture("viet")
@@ -49,6 +62,10 @@ try:
     tap("BXH VN")
     find("Tìm trên Audius",35)
     picture("chart")
+    # Swipe the service selector, independently of status bar height.
+    x,y,r,b=find("BXH VN")
+    shell("input","swipe","775",str((y+b)//2),"75",str((y+b)//2),"460")
+    time.sleep(1)
     tap("Audius")
     try:
         find("Phát trực tuyến",28)
@@ -56,10 +73,6 @@ try:
     except AssertionError:
         print("No live results on this network")
     picture("audius")
-    # Swipe the service selector, independently of status bar height.
-    x,y,r,b=find("BXH VN")
-    shell("input","swipe","775",str((y+b)//2),"75",str((y+b)//2),"460")
-    time.sleep(1)
     tap("Archive")
     find("Phát trực tuyến")
     picture("archive")

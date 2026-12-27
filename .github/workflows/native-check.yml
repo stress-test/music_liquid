@@ -37,6 +37,12 @@ jobs:
           run-id: ${{ steps.source.outputs.id }}
           name: Luma-Android
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.source.outputs.id }}
+          name: Liquid-Transport-Tests
+          path: tests
       - name: Boot Android 34 and exercise the installed build
         run: |
           sudo chmod g+rw /dev/kvm
@@ -67,6 +73,11 @@ jobs:
           mkdir -p check
           adb logcat -v brief AndroidRuntime:E OpenGLRenderer:W hwui:W ActivityTaskManager:I '*:S' > check/renderer.log &
           sleep 3
+          adb install -r dist/app-debug.apk
+          adb install -r tests/app-debug-androidTest.apk
+          set -o pipefail
+          adb shell am instrument -w vn.liquid.music.sessionpreview.test/androidx.test.runner.AndroidJUnitRunner | tee check/transport.txt
+          grep -E '^OK \([1-9][0-9]* tests?\)' check/transport.txt
           python3 -u .github/scripts/native_smoke.py
       - uses: actions/upload-artifact@v4
         if: always()
