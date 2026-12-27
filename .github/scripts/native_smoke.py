@@ -92,16 +92,22 @@ try:
     choose("Archive")
     find("Phát trực tuyến")
     picture("archive")
+    choose("Spotify")
+    find("Chưa có ứng dụng trên máy")
+    find("Nghe từ nguồn khác")
+    picture("spotify")
+    print("Spotify panel is isolated and does not launch another activity")
     choose("SoundCloud")
     find("Dùng mã cho phiên này")
     picture("session")
     assert pkg in shell("dumpsys","activity","activities")
     print("Native search, local seed catalog and credential screen passed")
-    # A silent WAV is enough to check SAF, MediaSession, the native player and its queue.
-    import wave
+    # Locally generated, non-musical calibration tone for the installed app.
+    import wave, math, struct
     with wave.open("Liquid-sample.wav","wb") as wav:
         wav.setparams((1,2,16000,0,"NONE","not compressed"))
-        wav.writeframes(bytes(16000*2*60))
+        signal=b"".join(struct.pack("<h",int(2048 * math.sin(2*math.pi*440*n/16000))) for n in range(16000))
+        wav.writeframes(signal*60)
     adb("push","Liquid-sample.wav","/sdcard/Download/Liquid-sample.wav")
     shell("am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Download/Liquid-sample.wav")
     print(shell("ls","-l","/sdcard/Download"))
@@ -124,10 +130,14 @@ try:
     find("Tạm dừng")
     time.sleep(2)
     picture("player")
+    sessions=shell("dumpsys","media_session")
+    (out/"playback.txt").write_text(sessions)
+    assert pkg in sessions, "No Liquid MediaSession"
+    assert re.search(r"state=(?:PLAYING|3\b)",sessions), "Missing Android PLAYING state"
     tap("Hàng đợi")
     find("Hàng đợi · 1")
     picture("queue")
-    print("Native playback of silent WAV and queue passed")
+    print("Native playback of calibration WAV, active Android session and queue passed")
     shell("input","keyevent","4")
     tap("Thu nhỏ")
     tap("Tìm kiếm")
