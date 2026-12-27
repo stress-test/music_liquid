@@ -12,8 +12,8 @@ def picture(name):
 def find(label, wait=25):
     end=time.monotonic()+wait
     while time.monotonic() < end:
-        shell("uiautomator","dump","/sdcard/liquid.xml")
         try:
+            shell("uiautomator","dump","/sdcard/liquid.xml")
             tree=ET.fromstring(shell("cat","/sdcard/liquid.xml"))
         except (ET.ParseError,subprocess.CalledProcessError):
             time.sleep(1)
@@ -33,6 +33,8 @@ pkg="vn.liquid.music.glasspreview"
 try:
     print(adb("install","-r","dist/app-debug.apk"))
     print(shell("am","start","-W","-n",pkg+"/vn.liquid.music.MainActivity"))
+    time.sleep(3)
+    picture("startup")
     find("Liquid",50)
     find("Nhạc Việt mới")
     time.sleep(8)
