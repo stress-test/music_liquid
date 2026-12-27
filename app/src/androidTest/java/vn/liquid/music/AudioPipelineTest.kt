@@ -1,7 +1,7 @@
 package vn.liquid.music
 
 import android.content.Context
-import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -39,12 +39,30 @@ class AudioPipelineTest {
     }
 
     @Test fun catalogSelectionResolvesAndProducesNonSilentPcm() {
-        val runner=InstrumentationRegistry.getInstrumentation()
-        val context=runner.targetContext
         val address="https://hearthis.app/demo/probe/listen/?s=fixture"
         val track=parseHear("""{"uri":"${HEAR_API}demo/probe/","title":"Probe","duration":4,
             "user":{"username":"Demo"},"private":"0","fan_exclusive_play":0,
             "is_live":false,"stream_url":"$address"}""").single()
+        verifyAudio(track,address)
+    }
+
+    @Test fun openAudioProducesNonSilentPcm() {
+        val address=OPEN_API+"listen/00112233-4455-6677-8899-aabbccddeeff/"
+        verifyAudio(Track(address,"Probe","Demo",null),address)
+    }
+
+    @Test fun radioResolvesStationWithoutPersistingStreamUrl() {
+        val rows=parseRadio("""[{"stationuuid":"00112233-4455-6677-8899-aabbccddeeff","name":"Demo",
+            "lastcheckok":1,"countrycode":"VN","ssl_error":0,"url_resolved":"https://audio-lss.vov.vn/test.m3u8"}]""")
+        val item=rows.single().item()
+        assertEquals(MimeTypes.APPLICATION_M3U8,item.localConfiguration?.mimeType)
+        assertTrue(item.mediaId.startsWith(RADIO_API))
+        assertEquals("https://audio-lss.vov.vn/test.m3u8",resolveExtra(item.mediaId))
+    }
+
+    private fun verifyAudio(track:Track,address:String) {
+        val runner=InstrumentationRegistry.getInstrumentation()
+        val context=runner.targetContext
         val signal=calibration()
         val seen=AtomicReference<String>()
         val audible=AtomicBoolean()
@@ -79,7 +97,7 @@ class AudioPipelineTest {
             player.addListener(object:Player.Listener {
                 override fun onPlayerError(error:PlaybackException) { failure.set(error) }
             })
-            player.setMediaItem(MediaItem.fromUri(track.id))
+            player.setMediaItem(track.item())
             player.prepare()
             player.play()
         }

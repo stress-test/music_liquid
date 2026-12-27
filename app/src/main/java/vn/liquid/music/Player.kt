@@ -76,7 +76,7 @@ fun Modifier.playerBounds(id: String?, cover: Boolean): Modifier {
 }
 
 @Composable
-fun Player(ui: MusicUi, engine: Engine, onCollapse: () -> Unit) {
+fun Player(ui: MusicUi, engine: Engine, onAlternative:(String)->Unit, onCollapse: () -> Unit) {
     val track = ui.current
     var queueVisible by remember { mutableStateOf(false) }
     if (queueVisible) PlayerQueue(ui, engine) { queueVisible = false }
@@ -135,14 +135,14 @@ fun Player(ui: MusicUi, engine: Engine, onCollapse: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically) {
                     RecordSleeve(track, ui.playing, side.coerceAtLeast(160.dp))
-                    PlayerControls(ui, engine, Modifier.weight(1f).widthIn(max = 460.dp))
+                    PlayerControls(ui, engine, onAlternative, Modifier.weight(1f).widthIn(max = 460.dp))
                 }
             } else {
                 Column(Modifier.heightIn(min = (this@BoxWithConstraints.maxHeight - 56.dp).coerceAtLeast(0.dp)),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceEvenly) {
                     RecordSleeve(track, ui.playing, side.coerceAtLeast(174.dp))
-                    PlayerControls(ui, engine, Modifier.widthIn(max = 460.dp).fillMaxWidth())
+                    PlayerControls(ui, engine, onAlternative, Modifier.widthIn(max = 460.dp).fillMaxWidth())
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -226,7 +226,7 @@ private fun PlayerQueue(ui: MusicUi, engine: Engine, close: () -> Unit) {
 }
 
 @Composable
-private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
+private fun PlayerControls(ui: MusicUi, engine: Engine, onAlternative:(String)->Unit, modifier: Modifier) {
     val track = ui.current
     val duration = ui.duration.coerceAtLeast(0L)
     val online = track?.id?.startsWith("https://") == true
@@ -258,6 +258,15 @@ private fun PlayerControls(ui: MusicUi, engine: Engine, modifier: Modifier) {
                         color = Color(0xFFFFCDC8), fontSize = 12.sp, lineHeight = 16.sp,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
                     TextButton(onClick = { engine.toggle() }) { Text("Thử lại", color = pearl) }
+                }
+            }
+            if (failure != null) {
+                OutlinedButton(onClick={
+                    if (track.live) engine.next() else onAlternative(track.title)
+                },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) {
+                    Icon(if(track.live) Icons.Rounded.Radio else Icons.Rounded.ManageSearch,null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if(track.live) "Thử đài tiếp theo" else "Tìm bản thu khác",color=sea)
                 }
             }
             if (track.sourceName.equals("SoundCloud", ignoreCase = true)) SourceCredit(track)

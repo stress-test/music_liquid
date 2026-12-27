@@ -77,7 +77,7 @@ fun VietnamShelf(ui: MusicUi, engine: Engine, onExpand: () -> Unit, quick:(Strin
                         Spacer(Modifier.height(10.dp))
                         Text("Đang tải nhạc Việt…", color = Color.White)
                     } else {
-                        Text(if (failed) "Không tải được nhạc Việt" else "Chưa có bài mới trên Audius",
+                        Text(if (failed) "Không tải được nhạc Việt" else "Chưa có bài mới từ các nguồn",
                             color = Color.White)
                         TextButton(onClick = { attempt++ }) { Text("Thử lại", color = jadeLight) }
                     }

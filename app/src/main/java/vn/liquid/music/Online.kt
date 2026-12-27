@@ -95,7 +95,8 @@ fun Online(source:String, query:String, modifier:Modifier, engine:Engine, ui:Mus
             }
         }
         if (pending && !results.isNullOrEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp),color=accent)
-        val songs = results
+        val rejected = if(unified && ui.error!=null) ui.current?.id else null
+        val songs = if(rejected==null) results else results?.filterNot { it.id==rejected }
         if(songs.isNullOrEmpty()) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top=16.dp, bottom=dockInset + 16.dp),
                 horizontalAlignment=Alignment.CenterHorizontally, verticalArrangement=Arrangement.Center) {

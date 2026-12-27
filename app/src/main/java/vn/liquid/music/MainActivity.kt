@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             val ui by engine.ui.collectAsStateWithLifecycle()
+            var alternative by rememberSaveable { mutableStateOf<String?>(null) }
             var expanded by rememberSaveable { mutableStateOf(false) }
             BackHandler(expanded) { expanded = false }
             val context = LocalContext.current
@@ -88,8 +89,11 @@ class MainActivity : ComponentActivity() {
                         val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                         PlayerScene(expanded) { full ->
                             holder.SaveableStateProvider(full) {
-                                if(full) Player(ui,engine) { expanded=false }
-                                else Home(ui,engine) { expanded=true }
+                                if(full) Player(ui,engine, onAlternative={ title ->
+                                    alternative=title
+                                    expanded=false
+                                }) { expanded=false }
+                                else Home(ui,engine,alternative,{alternative=null}) { expanded=true }
                             }
                         }
                     }

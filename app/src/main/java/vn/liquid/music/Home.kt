@@ -154,7 +154,7 @@ private fun LibraryTabs(scene: DockScene, tab: Int, titles: List<String>, select
 }
 
 @Composable
-fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
+fun Home(ui: MusicUi, engine: Engine, alternative:String?, handled:()->Unit, onExpand: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
     val titles = listOf("Trang chủ","Tìm kiếm","Thư viện")
@@ -171,6 +171,14 @@ fun Home(ui: MusicUi, engine: Engine, onExpand: () -> Unit) {
     val sources = listOf(ALL_MUSIC,"Việt mới",HEAR,"Audius",OPEN_AUDIO,LIVE,"Archive",LOCAL_SOURCE,"BXH VN",YT_TAB,"SoundCloud",SPOTIFY_TAB)
     var service by rememberSaveable { mutableStateOf(ALL_MUSIC) }
     val onlineStates = rememberSaveableStateHolder()
+    LaunchedEffect(alternative) {
+        if (alternative != null) {
+            query = alternative
+            service = ALL_MUSIC
+            tab = 1
+            handled()
+        }
+    }
     val focus = LocalFocusManager.current
     val homeState = rememberLazyListState()
     val searchState = rememberLazyListState()

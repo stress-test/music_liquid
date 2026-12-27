@@ -26,6 +26,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
@@ -112,7 +113,7 @@ internal fun MusicUi.trackFor(id: String?, queueById: Map<String, Track>): Track
 }
 
 private const val SC_API = "https://api.soundcloud.com/"
-private fun Track.item() = MediaItem.Builder().setMediaId(id).setUri(id)
+internal fun Track.item() = MediaItem.Builder().setMediaId(id).setUri(id)
     .apply { if (id.startsWith(SC_API) || (live && id.endsWith("#hls"))) setMimeType(MimeTypes.APPLICATION_M3U8) }
     .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist)
         .setExtras(Bundle().apply {
@@ -450,7 +451,14 @@ class Engine(application: Application) : AndroidViewModel(application) {
             buffering = p.playbackState == Player.STATE_BUFFERING,
             error = p.playerError?.let {
                 if (id?.startsWith(SC_API)==true && CloudSession.token.value==null) "Cần nhập lại mã SoundCloud."
-                else if (id != null && isOnlineId(id)) "Không phát được bản nhạc trực tuyến. Hãy thử lại."
+                else if (id != null && isOnlineId(id)) when (it.errorCode) {
+                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "Máy chủ từ chối hoặc không còn bản phát."
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Kết nối gián đoạn. Kiểm tra mạng."
+                    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+                    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> "Định dạng phát không được hỗ trợ."
+                    else -> if (isStation(id)) "Chưa kết nối được với đài." else "Chưa mở được bản thu từ nguồn này."
+                }
                 else "Không mở được tệp nhạc. Hãy chọn lại tệp."
             },
             playing = p.isPlaying,
