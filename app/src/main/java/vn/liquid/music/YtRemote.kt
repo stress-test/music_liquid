@@ -236,7 +236,7 @@ internal class YtRemote(context: Context, private val target: String = YT_PACKAG
             val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }
                 ?: desc?.subtitle?.toString().orEmpty()
             val current = if (title.isBlank()) null else Pick(title,artist,desc?.mediaId,
-                ps?.activeQueueItemId?.takeIf { it != MediaSession.QueueItem.UNKNOWN_ID },
+                ps?.activeQueueItemId?.takeIf { it != MediaSession.QueueItem.UNKNOWN_ID.toLong() },
                 desc?.mediaUri?.toString()?.let(::songLink))
             val cover = desc?.iconBitmap?.takeUnless { it.isRecycled }
             val queue = peer.queue.orEmpty().mapNotNull { item ->
